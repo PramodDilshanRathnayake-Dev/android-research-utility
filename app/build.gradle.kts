@@ -78,7 +78,8 @@ android {
         }
         release {
             isMinifyEnabled = false
-            isDebuggable = false
+            // Deliberately identical to debug (owner request): same code, same flags, so the tested debug behaviour is what ships.
+            isDebuggable = true
             // Sideloaded private APK: signed with the local debug keystore so it installs without a release key.
             signingConfig = signingConfigs.getByName("debug")
         }
