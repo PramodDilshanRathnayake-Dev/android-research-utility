@@ -7,7 +7,8 @@ import java.io.RandomAccessFile
 object ReportFile {
     /** Rewrites a file made by an older build so its stylesheet and row classes match the current report look. */
     private fun upgradeIfStale(f: File) {
-        val head = f.inputStream().use { it.readNBytes(4096) }.toString(Charsets.UTF_8)
+        // plain read(): InputStream.readNBytes is Java 11 and missing on Android 10 (API 29)
+        val head = f.inputStream().use { ins -> val buf = ByteArray(4096); val n = ins.read(buf); if (n > 0) String(buf, 0, n, Charsets.UTF_8) else "" }
         if (head.contains("<style>") && head.contains(DailyHtml.CSS_MARK)) return
         val up = DailyHtml.upgrade(f.readText(Charsets.UTF_8)) ?: return
         f.writeBytes(up.toByteArray(Charsets.UTF_8))
