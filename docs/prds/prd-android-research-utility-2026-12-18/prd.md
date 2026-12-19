@@ -41,7 +41,7 @@ Other people; Play Store distribution; remote management; licensing/enrollment.
 
 ### 2.3 Key User Journeys
 - **UJ-1.** Owner installs the APK (adb), enables **com.ax.research** in Android Accessibility Settings (or via the documented adb command), and uses the phone normally.
-- **UJ-2.** Owner types in any app with any installed keyboard; later opens `reports/log-report-<date>.html` and reviews sections.
+- **UJ-2.** Owner types in any app with any installed keyboard; later opens `reports/report-<date>.html` and reviews sections.
 - **UJ-3.** Owner switches keyboards and compares sections, whose keyboard column shows the keyboard actually used.
 - **UJ-4.** Something misbehaves; the owner reads `logs/debug-<date>.log` to trace lifecycle events and counts.
 
@@ -109,7 +109,7 @@ Reports are retained 12 months (default); sections still open are flushed when i
 
 ### 4.6 Daily HTML Log Report
 #### FR-15: HTML report format
-One file per day: `reports/log-report-<YYYY-MM-DD>.html`, UTF-8, self-contained (inline CSS, no network). The current day's file is **appended** with each new section until midnight; a new file starts the next day. Layout follows the owner's sheet, one block per section:
+One file per day: `reports/report-<YYYY-MM-DD>.html`, UTF-8, self-contained (inline CSS, no network). The current day's file is **appended** with each new section until midnight; a new file starts the next day. Layout follows the owner's sheet, one block per section:
 
 | Row | Content |
 | --- | --- |
@@ -129,7 +129,7 @@ All output lives under the app data root and nothing is written at the device ro
 
 | Path | Content |
 | --- | --- |
-| `/Android/data/com.ax.research/reports/log-report-<date>.html` | daily report (FR-15) |
+| `/Android/data/com.ax.research/reports/report-<date>.html` | daily report (FR-15) |
 | `/Android/data/com.ax.research/logs/debug-<date>.log` | daily debug log (FR-23) |
 | `/Android/data/com.ax.research/metadata/` | optional small supporting files (e.g. `state.json` heartbeat); never raw text |
 

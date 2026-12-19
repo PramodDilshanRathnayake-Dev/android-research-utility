@@ -52,7 +52,7 @@ class StorageGateway(context: Context) {
 
     fun localDate(ms: Long): String = dateFmt.format(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate())
 
-    fun reportFile(date: String) = File(reportDir, "log-report-$date.html")
+    fun reportFile(date: String) = File(reportDir, "report-$date.html")
     fun logFile(date: String) = File(logDir, "debug-$date.log")
 
     /** FR-15: appends rows to the day's report, keeping the file valid HTML (see [ReportFile]). */

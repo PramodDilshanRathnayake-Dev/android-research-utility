@@ -60,7 +60,7 @@ class ReportAndStoreTest {
         val today = LocalDate.of(2026, 12, 18)
         assertFalse(Retention.isExpired(LocalDate.of(2025, 12, 18), today, 365))
         assertTrue(Retention.isExpired(LocalDate.of(2025, 12, 17), today, 365))
-        assertEquals(LocalDate.of(2026, 1, 2), Retention.dateFromName("log-report-2026-01-02.html"))
+        assertEquals(LocalDate.of(2026, 1, 2), Retention.dateFromName("report-2026-01-02.html"))
         assertEquals(LocalDate.of(2026, 1, 2), Retention.dateFromName("debug-2026-01-02.log"))
         assertNull(Retention.dateFromName("state.json"))
     }
@@ -83,7 +83,7 @@ class ReportFileTest {
     }
 
     @Test fun `appends accumulate in one valid file and survive a new process`() {
-        val f = java.io.File.createTempFile("log-report-2026-12-19", ".html")
+        val f = java.io.File.createTempFile("report-2026-12-19", ".html")
         f.delete()
         ReportFile.append(f, "2026-12-19", section("one"))
         ReportFile.append(f, "2026-12-19", section("සිංහල 👍"))
@@ -97,7 +97,7 @@ class ReportFileTest {
     }
 
     @Test fun `a file whose footer was lost still receives appends`() {
-        val f = java.io.File.createTempFile("log-report-2026-12-20", ".html")
+        val f = java.io.File.createTempFile("report-2026-12-20", ".html")
         f.writeText("<html><body><table>", Charsets.UTF_8)
         ReportFile.append(f, "2026-12-20", section("x"))
         assertTrue(f.readText().endsWith(DailyHtml.FOOTER) && f.readText().contains("Final Text"))

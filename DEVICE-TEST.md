@@ -4,7 +4,7 @@
 
 | Path (device) | Content |
 | --- | --- |
-| `/Android/data/com.ax.research/reports/log-report-<date>.html` | daily report, appended all day |
+| `/Android/data/com.ax.research/reports/report-<date>.html` | daily report, appended all day |
 | `/Android/data/com.ax.research/logs/debug-<date>.log` | daily debug / trace log (never contains typed text) |
 | `/Android/data/com.ax.research/metadata/state.json` | run id + heartbeat + clean-stop marker |
 
@@ -63,7 +63,7 @@ No icon appears on the home screen; confirm with `adb shell pm list packages com
 
 ## 3. Reading the output
 
-On the phone: My Files → Internal storage → `Android/data/com.ax.research/reports/` → open `log-report-<today>.html` in a browser.
+On the phone: My Files → Internal storage → `Android/data/com.ax.research/reports/` → open `report-<today>.html` in a browser.
 From the Mac:
 ```bash
 adb shell ls -l /sdcard/Android/data/com.ax.research/reports /sdcard/Android/data/com.ax.research/logs /sdcard/Android/data/com.ax.research/metadata
@@ -107,8 +107,8 @@ Set `AX_SENSITIVE_FILTER=OFF` in `config/ax-research.local.env`, rebuild (sectio
 
 ### 4.6 Files and retention
 - [ ] Only the three folders above exist under `Android/data/com.ax.research`; nothing new in the root of `/sdcard`.
-- [ ] After midnight a new `log-report-<new date>.html` / `debug-<new date>.log` starts; the previous day's files stay.
-- [ ] Retention (default 365 days): temporarily build with `AX_RETENTION_DAYS=1` in the local env, create a dummy `log-report-2020-01-01.html` with `adb shell`, restart the service → debug log `retention sweep … deleted=1`.
+- [ ] After midnight a new `report-<new date>.html` / `debug-<new date>.log` starts; the previous day's files stay.
+- [ ] Retention (default 365 days): temporarily build with `AX_RETENTION_DAYS=1` in the local env, create a dummy `report-2020-01-01.html` with `adb shell`, restart the service → debug log `retention sweep … deleted=1`.
 - [ ] Delete all data = delete the files in those folders by hand.
 
 ## 5. Results
