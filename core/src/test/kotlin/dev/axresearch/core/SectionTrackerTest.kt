@@ -89,4 +89,23 @@ class SectionTrackerTest {
         t.flushAll("STOP")
         assertTrue(out.isEmpty() || out.single().finalText == "same")
     }
+
+    @Test fun `peer is carried to the section and a different peer splits it`() {
+        t.onEvent(textEvent("hi", 0, 2, 0, 1, peer = "Amal · +94771234567"))
+        t.onEvent(textEvent("hi there", 2, 6, 0, 2, peer = "Amal · +94771234567"))
+        t.onEvent(textEvent("yo", 0, 2, 0, 3, peer = "Nimal"))
+        t.flushAll("STOP")
+        assertEquals(listOf("Amal · +94771234567", "Nimal"), out.map { it.peer })
+        assertEquals("hi there", out[0].finalText)
+        assertEquals("PEER_CHANGED", out[0].endReason)
+    }
+
+    @Test fun `a late peer or a missing peer does not split the section`() {
+        t.onEvent(textEvent("a", 0, 1, 0, 1))
+        t.onEvent(textEvent("ab", 1, 1, 0, 2, peer = "Amal"))
+        t.onEvent(textEvent("abc", 2, 1, 0, 3))
+        t.flushAll("STOP")
+        assertEquals(1, out.size)
+        assertEquals("Amal", out.single().peer)
+    }
 }

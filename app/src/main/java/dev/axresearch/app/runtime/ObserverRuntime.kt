@@ -30,6 +30,7 @@ class ObserverRuntime(private val app: Application) {
     val counters = Counters()
     val queue = DropQueue<RawEvent>(ObserverConfig.queueCapacity)
     private val ime = ImeResolver(app)
+    private val peers = PeerResolver(app, log)
     private val trackerLock = Any()
     private val tracker = SectionTracker(ObserverConfig.sectionIdleMs, ::writeSection) { log.d("section", it) }
     private val control = Executors.newSingleThreadExecutor()
@@ -166,9 +167,11 @@ class ObserverRuntime(private val app: Application) {
         val k = ime.current()
         val ev = EventSanitizer.sanitize(raw, k.label, k.hint, ObserverConfig.maxTextCodePoints, ObserverConfig.sensitiveFilterOn)
         counters.recordEvent(ev)
+        val peer = if (ev.type == EventTypes.TEXT_CHANGED && raw.peerTitle != null) peers.resolve(raw.sourcePackage, raw.peerTitle) else null
+        val tracked = if (peer != null) ev.copy(peer = peer) else ev
         lastEventMs = ev.timestampMs
         sinceStatsEvents++
-        if (ev.type == EventTypes.TEXT_CHANGED) synchronized(trackerLock) { tracker.onEvent(ev) }
+        if (ev.type == EventTypes.TEXT_CHANGED) synchronized(trackerLock) { tracker.onEvent(tracked) }
     }
 
     private fun writeSection(s: Section) {
@@ -179,7 +182,7 @@ class ObserverRuntime(private val app: Application) {
             counters.inc("sections"); counters.inc("$kb.sections")
             counters.inc("$kb.opsEventFields", s.opsByFields.toLong()); counters.inc("$kb.opsSnapshotDiff", s.opsByDiff.toLong())
             log.i("section", "written date=$date pkg=${s.pkg} field=${s.field} kb=${s.keyboard} ime=${s.imeHint} events=${s.eventCount} " +
-                "ops=${s.opsByFields}/${s.opsByDiff}(fields/diff) finalChars=${s.finalText.length} reason=${s.endReason} baselineInferred=${s.baselineInferred}")
+                "ops=${s.opsByFields}/${s.opsByDiff}(fields/diff) finalChars=${s.finalText.length} reason=${s.endReason} baselineInferred=${s.baselineInferred} peer=${if (s.peer != null) "yes" else "no"}")
         } catch (t: Throwable) {
             counters.inc("reportWriteErrors")
             log.e("section", "FAILED to write section pkg=${s.pkg} field=${s.field} reason=${s.endReason} (section text lost)", t)

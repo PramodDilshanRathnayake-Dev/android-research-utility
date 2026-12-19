@@ -4,9 +4,14 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import dev.axresearch.app.AxApp
+import dev.axresearch.app.runtime.ObserverConfig
 
 /** AD-3: the callback only snapshots and enqueues; filtering and everything after happens on the worker thread. */
 class ObserverService : AccessibilityService() {
+    private val peerReader by lazy {
+        PeerReader { pkg, viewId -> AxApp.runtime.log.i("peer", "title source pkg=$pkg viewId=$viewId") }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         AxApp.runtime.onServiceConnected(this)
@@ -16,7 +21,7 @@ class ObserverService : AccessibilityService() {
         if (event == null) return
         val rt = AxApp.runtime
         val raw = try {
-            EventSnapshotter.snapshot(event)
+            EventSnapshotter.snapshot(event) { pkg -> if (pkg in ObserverConfig.peerPackages) peerReader.read(this, pkg) else null }
         } catch (t: Throwable) {
             rt.counters.inc("snapshotErrors")
             if (rt.counters.get("snapshotErrors") <= 20) rt.log.e("snapshot", "snapshot failed type=${event.eventType}", t)

@@ -211,6 +211,7 @@ data class Section(
     val opsByDiff: Int,
     val endReason: String,
     val baselineInferred: Boolean,
+    val peer: String? = null,
 )
 
 /**
@@ -223,6 +224,7 @@ class SectionTracker(
     private val trace: (String) -> Unit = {},
 ) {
     private class Open(val e: ObservedEvent, val state: NodeState) {
+        var peer: String? = e.peer
         var lastMs = e.timestampMs
         var count = 0
     }
@@ -250,6 +252,10 @@ class SectionTracker(
         textEvents++
         var o = open[key]
         if (o != null && o.e.keyboardLabel != e.keyboardLabel) { close(o, "KEYBOARD_CHANGED"); o = null }
+        if (o != null && e.peer != null) {
+            if (o.peer == null) o.peer = e.peer
+            else if (o.peer != e.peer) { close(o, "PEER_CHANGED"); lastText.remove(key); o = null } // another conversation
+        }
         if (o != null) {
             val prev = o.state.visible()
             if (prev != text && o.state.isCommit(prev, text, e)) {
@@ -291,7 +297,7 @@ class SectionTracker(
             Section(
                 pkg = o.e.sourcePackage, field = o.e.nodeKey.substringAfter('|'), keyboard = o.e.keyboardLabel, imeHint = o.e.imeHint,
                 startMs = o.e.timestampMs, endMs = o.lastMs, eventCount = o.count, cells = st.cells.toList(), finalText = st.visible(),
-                opsByFields = st.opsByFields(), opsByDiff = st.opsByDiff(), endReason = reason, baselineInferred = st.baselineInferred,
+                opsByFields = st.opsByFields(), opsByDiff = st.opsByDiff(), endReason = reason, baselineInferred = st.baselineInferred, peer = o.peer,
             ),
         )
     }

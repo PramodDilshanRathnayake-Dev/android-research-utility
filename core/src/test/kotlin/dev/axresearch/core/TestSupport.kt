@@ -15,11 +15,12 @@ fun textEvent(
     node: String = "app.pkg|field1",
     pkg: String = "app.pkg",
     keyboard: String = "gboard",
+    peer: String? = null,
 ): ObservedEvent = ObservedEvent(
     timestampMs = ts, type = EventTypes.TEXT_CHANGED, sourcePackage = pkg, className = "android.widget.EditText",
     viewId = "field1", nodeKey = node, editable = true, text = SafeText.Clear(text), beforeText = SafeText.Clear(""),
     fromIndex = from, addedCount = added, removedCount = removed, selStart = -1, selEnd = -1,
-    keyboardLabel = keyboard, imeHint = "ime/x",
+    keyboardLabel = keyboard, imeHint = "ime/x", peer = peer,
 )
 
 fun signals(

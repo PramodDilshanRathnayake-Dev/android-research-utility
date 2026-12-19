@@ -48,6 +48,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk      # or .../release/a
 ```
 The old revision-1 app (`dev.axresearch.app`) is a different package; uninstall it (`adb uninstall dev.axresearch.app`) so only one service is observing.
 
+**Grant the Contacts permission (once per install).** The service has no UI, so the runtime permission `READ_CONTACTS` (used only to show a chat contact's phone number, FR-26) is granted by adb. Without it the report still works and shows conversation titles only; the debug log then has a one-time WARN `READ_CONTACTS not granted`.
+```bash
+adb shell pm grant com.ax.research android.permission.READ_CONTACTS
+adb shell dumpsys package com.ax.research | grep READ_CONTACTS     # expect "granted=true"
+```
+Re-run it after every `adb uninstall` + install (a plain `adb install -r` keeps it). To skip numbers entirely set `AX_PEER_NUMBER_LOOKUP=OFF`; to turn the feature off set `AX_PEER_PACKAGES=` (empty).
+
 **Start** = install + enable the service. Either way:
 - Manually: Settings → Accessibility → Installed services → **com.ax.research** → On → accept the warning. (This is also how you turn it off: **Stop** = switch it Off.)
 - Or by adb (replaces the list of enabled services — append if you use others):
@@ -55,7 +62,7 @@ The old revision-1 app (`dev.axresearch.app`) is a different package; uninstall 
 adb shell settings put secure enabled_accessibility_services com.ax.research/dev.axresearch.app.adapter.service.ObserverService
 adb shell settings put secure accessibility_enabled 1
 ```
-Stop by adb: `adb shell settings put secure enabled_accessibility_services ""`.
+The three adb steps in order for a fresh install: `adb install -r …apk`, then `pm grant … READ_CONTACTS`, then the two `settings put secure …` lines above. Stop by adb: `adb shell settings put secure enabled_accessibility_services ""`.
 
 Battery (Samsung): keep **Settings → Apps → com.ax.research → Battery → Unrestricted** (and not in "sleeping/deep sleeping apps"). Change it manually at any time.
 
@@ -97,6 +104,14 @@ In any installed app (Notes, Messages, Chrome form…): type `Hello world`; dele
 - [ ] Final Text equals the field; deleted red, retained green in typing order.
 - [ ] Sinhala and emoji intact; Enter = line break; paste appears.
 - [ ] Debug log `section written … ops=<fields>/<diff>` lines give the EVENT_FIELDS vs SNAPSHOT_DIFF split (rev. 1 Samsung: 47/2).
+
+### 4.2b Conversation contact in the field cell (FR-26)
+Test in Samsung Messages, WhatsApp and Messenger (with `READ_CONTACTS` granted). Open a chat with a **saved** contact, type a line, wait ~30 s.
+- [ ] The report's **field** cell has a second small line: `Name · number` (Messages, WhatsApp) or `Name` only (Messenger).
+- [ ] A chat with an **unsaved number**: shows the number (and no name). A **group chat**: shows the group title only.
+- [ ] Switch to a different chat and type: a new section with the other contact.
+- [ ] Debug log shows `peer title source pkg=… viewId=…` per app. If a chat app shows **no** peer or the wrong text, note its viewId (or `viewId=null`) and add a fragment of the right header id to `AX_PEER_VIEW_IDS` in the local env, rebuild, retest. This heuristic could not be verified without your phone, so expect to tune it per app.
+- [ ] The debug log never contains the name or number (`grep` for a contact name in `logs/` returns nothing).
 
 ### 4.3 Google Sheets regression (FR-25)
 In Google Sheets type several words in a cell, press Enter (cell commits), type in the next cell.

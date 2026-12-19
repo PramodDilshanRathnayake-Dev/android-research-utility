@@ -12,7 +12,7 @@ import dev.axresearch.core.model.RawEvent
  */
 @Suppress("DEPRECATION")
 object EventSnapshotter {
-    fun snapshot(event: AccessibilityEvent): RawEvent? {
+    fun snapshot(event: AccessibilityEvent, peerTitle: (String) -> String? = { null }): RawEvent? {
         val type = when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> EventTypes.TEXT_CHANGED
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> EventTypes.SELECTION_CHANGED
@@ -59,6 +59,7 @@ object EventSnapshotter {
                 removedCount = event.removedCount,
                 selStart = if (selection) event.fromIndex else -1,
                 selEnd = if (selection) event.toIndex else -1,
+                peerTitle = if (type == EventTypes.TEXT_CHANGED && signals.isEditable) peerTitle(pkg) else null,
             )
         } finally {
             src?.recycle()

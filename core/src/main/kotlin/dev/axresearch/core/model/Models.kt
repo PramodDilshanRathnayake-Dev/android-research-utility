@@ -67,6 +67,8 @@ class RawEvent(
     val removedCount: Int,
     val selStart: Int,
     val selEnd: Int,
+    /** Conversation header title read by the adapter for messaging apps (FR-26); metadata, not typed text. */
+    val peerTitle: String? = null,
 )
 
 /** A filtered event; safe to persist. */
@@ -87,6 +89,8 @@ data class ObservedEvent(
     val selEnd: Int,
     val keyboardLabel: String,
     val imeHint: String,
+    /** Resolved conversation contact for the report's field cell (FR-26); never logged. */
+    val peer: String? = null,
 )
 
 enum class EditKind { INSERT, DELETE, REPLACE, NEWLINE, BLOCK_INSERT }

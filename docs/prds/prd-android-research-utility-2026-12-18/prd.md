@@ -106,6 +106,8 @@ When a single event clears a field of two or more characters, or replaces its wh
 #### FR-13: Lifetime and retention of captured data
 Reports are retained 12 months (default); sections still open are flushed when idle (`AX_SECTION_IDLE_MS`), when the field/keyboard changes, at day rollover and when the service stops. No raw event logs are written; there is nothing else to securely delete.
 #### FR-14: *(superseded by FR-2: stop = disable the service)*
+#### FR-26: Conversation peer in the field cell
+For messaging apps (default list in `AX_PEER_PACKAGES`: Samsung Messages, Google Messages, WhatsApp, Messenger, Telegram, Signal, Viber…), the section's **field** header cell gets a second line with the conversation's contact: `Name · number` (WhatsApp, SMS apps) or `Name` only (apps in `AX_PEER_NAME_ONLY_PACKAGES`, default Messenger). The name is read from the conversation header in the accessibility tree (best effort, §4.9). The number is looked up in the phone's Contacts by that name (needs the runtime permission `READ_CONTACTS`, granted by adb, §4.8/DEVICE-TEST) or, when the header is already a phone number, shown as is (name filled from Contacts when saved). Group chats, unsaved contacts or headers the app does not expose show the title only, or nothing. A change of peer inside one field closes the section. The peer is metadata in the report only; the debug log records only whether a peer was resolved and the view id used, never the name or number. Lookup can be disabled with `AX_PEER_NUMBER_LOOKUP=OFF`, the whole feature by emptying `AX_PEER_PACKAGES`.
 
 ### 4.6 Daily HTML Log Report
 #### FR-15: HTML report format
@@ -148,6 +150,7 @@ If the external app directory is unavailable, the service falls back to its inte
 - WebView password/sensitive metadata can be incomplete; such fields are withheld conservatively.
 - An AccessibilityService is user-enabled and system-bound; Android (or battery optimisation, updates) can disable it; it cannot enable itself. After reboot it re-binds only if it stayed enabled.
 - Samsung battery: Settings → Apps → com.ax.research → Battery → **Unrestricted** is kept as already set, and the owner may change it manually.
+- Conversation-peer detection (FR-26) depends on the chat app exposing its header title to accessibility; header layouts differ per app and version, so it is heuristic and must be verified per app. Phone numbers are never on screen; they come from Contacts and only for saved contacts.
 - Editors that reuse one node for many values (spreadsheets) need the commit/reset rule (FR-25).
 - Android 11+ hides `Android/data` from file managers; on this device (Android 10) it is visible.
 - Secure deletion is best effort on flash; reports are plain files in app-specific storage and are removed when the app is uninstalled.
@@ -170,6 +173,10 @@ All former UI settings are code-level configuration in `config/ax-research.env` 
 | `AX_DEBUG_LEVEL` | `DEBUG` | `ERROR` \| `WARN` \| `INFO` \| `DEBUG` |
 | `AX_REPORT_DIR` / `AX_LOG_DIR` / `AX_META_DIR` | `reports` / `logs` / `metadata` | sub-folder names |
 | `AX_MAX_TEXT_CODE_POINTS` | `20000` | per-event text cap |
+| `AX_PEER_PACKAGES` | Samsung/Google Messages, WhatsApp(+Business), Messenger(+Lite), Telegram, Signal, Viber | apps whose conversation contact is added to the field cell; empty = feature off |
+| `AX_PEER_NAME_ONLY_PACKAGES` | `com.facebook.orca,com.facebook.mlite` | apps that show the name only (no number lookup) |
+| `AX_PEER_NUMBER_LOOKUP` | `ON` | resolve numbers/names through Contacts (needs `READ_CONTACTS`) |
+| `AX_PEER_VIEW_IDS` | *(empty)* | extra view-id fragments that mark the conversation title (tuning aid) |
 | `AX_SENSITIVE_FILTER` | `ON` | `ON` = existing behaviour; `OFF` = research only, sensitive fields stored in clear text (FR-8..10 suspended) |
 
 ## 5. Non-Goals

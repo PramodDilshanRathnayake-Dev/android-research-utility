@@ -32,7 +32,7 @@ object DailyHtml {
     private const val CSS = "body{font-family:sans-serif;margin:12px}" +
         "table{border-collapse:collapse;width:100%}td{border:1px solid #000;padding:3px 6px;vertical-align:top;font-size:15px}" +
         "td.lbl{width:1%;white-space:nowrap}.txt{white-space:pre-wrap;word-break:break-word}" +
-        ".del{color:#d32f2f;text-decoration:line-through}.keep{color:#2e7d32}"
+        ".peer{font-size:13px;color:#555}.del{color:#d32f2f;text-decoration:line-through}.keep{color:#2e7d32}"
 
     fun header(date: String, filterOn: Boolean = true): String =
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>report-" + esc(date) + "</title><style>" + CSS +
@@ -44,7 +44,8 @@ object DailyHtml {
     fun section(s: Section, zone: ZoneId = ZoneId.systemDefault()): String {
         fun t(ms: Long) = tsFmt.format(Instant.ofEpochMilli(ms).atZone(zone))
         val sb = StringBuilder()
-        sb.append("<tr><td>").append(esc(s.pkg)).append("</td><td>").append(esc(s.field)).append("</td><td>").append(esc(s.keyboard))
+        sb.append("<tr><td>").append(esc(s.pkg)).append("</td><td>").append(esc(s.field))
+            .append(if (s.peer.isNullOrBlank()) "" else "<br><span class=\"peer\">" + esc(s.peer) + "</span>").append("</td><td>").append(esc(s.keyboard))
             .append("</td><td>").append(t(s.startMs)).append("</td><td>").append(t(s.endMs)).append("</td><td>").append(s.eventCount).append("</td></tr>\n")
         sb.append("<tr><td class=\"lbl\">Typing text</td><td colspan=\"5\" class=\"txt\">").append(timeline(s.cells)).append("</td></tr>\n")
         sb.append("<tr><td class=\"lbl\">Final Text</td><td colspan=\"5\" class=\"txt keep\">").append(esc(s.finalText)).append("</td></tr>\n")

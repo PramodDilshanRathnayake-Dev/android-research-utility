@@ -36,6 +36,13 @@ class ReportAndStoreTest {
         assertTrue(html.contains("<td>3</td></tr>")) // three text events
     }
 
+    @Test fun `field cell shows the peer on a second line and escapes it`() {
+        val s = sections(textEvent("hello", 0, 5, 0, 1, peer = "A<b> · +94771234567")).single()
+        val html = DailyHtml.section(s, ZoneOffset.UTC)
+        assertTrue(html.contains("<td>field1<br><span class=\"peer\">A&lt;b&gt; · +94771234567</span></td>"))
+        assertFalse(DailyHtml.section(sections(textEvent("x", 0, 1, 0, 1)).single(), ZoneOffset.UTC).contains("peer\""))
+    }
+
     @Test fun `daily file is valid html at all times and has no external references`() {
         val doc = DailyHtml.header("2026-12-19") + DailyHtml.FOOTER
         assertTrue(doc.contains("charset=\"utf-8\"") && doc.endsWith("</html>\n"))
@@ -102,5 +109,23 @@ class ReportFileTest {
         ReportFile.append(f, "2026-12-20", section("x"))
         assertTrue(f.readText().endsWith(DailyHtml.FOOTER) && f.readText().contains("Final Text"))
         f.delete()
+    }
+}
+
+class PeerFormatTest {
+    @Test fun `phone numbers are told apart from names`() {
+        assertTrue(dev.axresearch.core.model.PeerFormat.isPhoneNumber("+94 77 123 4567"))
+        assertTrue(dev.axresearch.core.model.PeerFormat.isPhoneNumber("(077) 123-4567"))
+        assertFalse(dev.axresearch.core.model.PeerFormat.isPhoneNumber("Amal Perera"))
+        assertFalse(dev.axresearch.core.model.PeerFormat.isPhoneNumber("1234"))
+    }
+
+    @Test fun `display combines name and numbers`() {
+        val f = dev.axresearch.core.model.PeerFormat
+        assertEquals("Amal · +9477", f.display("Amal", listOf("+9477", "+9477")))
+        assertEquals("Amal", f.display("Amal", emptyList()))
+        assertEquals("+9477", f.display(null, listOf("+9477")))
+        assertNull(f.display(" ", emptyList()))
+        assertNull(f.plausibleTitle("x".repeat(80)))
     }
 }

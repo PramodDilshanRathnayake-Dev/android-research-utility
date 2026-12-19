@@ -4,6 +4,10 @@
     <!-- Intentionally no INTERNET, notification or overlay permission (AD-8, AD-11).
          No Activity at all: no launcher icon, no UI (AD-11, FR-21). -->
 
+    <!-- Runtime permission, granted with: adb shell pm grant <id> android.permission.READ_CONTACTS (no UI to ask).
+         Used only to show the chat contact's number in reports (FR-26). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
     <queries>
         <!-- lets the service resolve the display name of installed keyboards (Android 11+) -->
         <intent>

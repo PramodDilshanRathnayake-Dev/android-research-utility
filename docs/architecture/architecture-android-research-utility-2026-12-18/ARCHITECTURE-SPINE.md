@@ -68,7 +68,7 @@ graph LR
 - **Rule:** User text is written only inside the daily HTML report. The debug log, metadata files and counters contain ids, counts, class names and reasons — never text. Report generation is incremental per section, so there is no raw intermediate log to delete.
 
 ### AD-8 — Offline by construction  *(unchanged)*
-- **Rule:** No `INTERNET` permission, `allowBackup=false`, no networking/analytics library, no SAF export. Data leaves the device only by the owner copying files.
+- **Rule:** No `INTERNET` permission (the only permission is runtime `READ_CONTACTS`, AD-14), `allowBackup=false`, no networking/analytics library, no SAF export. Data leaves the device only by the owner copying files.
 
 ### AD-9 — Keyboard identity is evidence, not assumption
 - **Binds:** FR-4, FR-5
@@ -90,6 +90,10 @@ graph LR
 ### AD-13 — Debug log is the failure trace
 - **Binds:** FR-23
 - **Rule:** `DebugLog` writes `[time] LEVEL tag message` lines to `logs/debug-<date>.log` through the gateway, never throws, and never logs user text. Every lifecycle transition, section open/close/flush (counts and reasons), filter withhold counts, drops, worker exceptions (class + stack), storage fallbacks/failures, sweeps, heartbeat gaps and STATS are logged. A failure to log is counted and ignored so event processing continues.
+
+### AD-14 — Conversation peer is adapter metadata, resolved off the callback thread
+- **Binds:** FR-26
+- **Rule:** In the callback, `PeerReader` (adapter.service) reads at most the conversation-header title string (cached ≤2 s per package; bounded tree walk; only for text events in `AX_PEER_PACKAGES`) and puts it in `RawEvent.peerTitle`. On the worker, `PeerResolver` (Contacts lookup via `ContactsContract`, cached) turns it into the display string stored in `ObservedEvent.peer`; `Section.peer` carries it to the report's field cell. The peer is contact metadata, not typed text: it is exempt from `SafeText` but is written only to the HTML report, never to the debug log. The sole added permission is runtime `READ_CONTACTS`, granted by `adb pm grant` (the app has no UI to ask); without it only titles are shown and a WARN is logged once. A peer change closes the section (AD-5).
 
 ## Consistency Conventions
 
