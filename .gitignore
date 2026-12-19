@@ -1,0 +1,8 @@
+local.properties
+build/
+.gradle/
+.idea/
+*.iml
+.DS_Store
+_bmad-output/
+_bmad/
