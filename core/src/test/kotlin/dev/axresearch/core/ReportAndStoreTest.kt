@@ -89,6 +89,22 @@ class ReportFileTest {
         DailyHtml.section(out.single(), ZoneOffset.UTC)
     }
 
+    @Test fun `file from an older build is upgraded to the current colours on the next append`() {
+        val f = java.io.File.createTempFile("report-2026-12-19", ".html")
+        val old = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><style>td{border:1px solid #000}</style></head><body>\n<table>\n" +
+            "<tr><td>pkg</td><td>field</td></tr>\n<tr><td class=\"lbl\">Typing text</td><td>x</td></tr>\n" + DailyHtml.FOOTER
+        f.writeText(old)
+        ReportFile.append(f, "2026-12-19", section("new"))
+        val html = f.readText()
+        assertTrue(html.contains("tr.hd td{background:#e0e0e0}") && html.contains("tr.bd td{background:#f5f5f5}"))
+        assertTrue(html.contains("<tr class=\"hd\"><td>pkg</td>") && html.contains("<tr class=\"bd\"><td class=\"lbl\">Typing text"))
+        assertEquals(1, Regex("</html>").findAll(html).count())
+        val again = f.readText(); ReportFile.append(f, "2026-12-19", section("more"))
+        assertEquals(1, Regex("<style>").findAll(f.readText()).count()) // current file is not rewritten again
+        assertTrue(f.readText().startsWith(again.substringBefore("</table>")))
+        f.delete()
+    }
+
     @Test fun `appends accumulate in one valid file and survive a new process`() {
         val f = java.io.File.createTempFile("report-2026-12-19", ".html")
         f.delete()
