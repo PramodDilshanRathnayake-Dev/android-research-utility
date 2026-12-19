@@ -96,8 +96,8 @@ class ReportFileTest {
         f.writeText(old)
         ReportFile.append(f, "2026-12-19", section("new"))
         val html = f.readText()
-        assertTrue(html.contains("tr.hd td{background:#e0e0e0}") && html.contains("tr.bd td{background:#f5f5f5}"))
-        assertTrue(html.contains("<tr class=\"hd\"><td>pkg</td>") && html.contains("<tr class=\"bd\"><td class=\"lbl\">Typing text"))
+        assertTrue(html.contains("tr.hd td{background:#e0e0e0}") && html.contains("td.lbl{width:1%;white-space:nowrap;background:#f5f5f5}") && !html.contains("tr.bd"))
+        assertTrue(html.contains("<tr class=\"hd\"><td>pkg</td>") && html.contains("<tr><td class=\"lbl\">Typing text"))
         assertEquals(1, Regex("</html>").findAll(html).count())
         val again = f.readText(); ReportFile.append(f, "2026-12-19", section("more"))
         assertEquals(1, Regex("<style>").findAll(f.readText()).count()) // current file is not rewritten again
