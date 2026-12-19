@@ -69,6 +69,19 @@ From the Mac:
 adb shell ls -l /sdcard/Android/data/com.ax.research/reports /sdcard/Android/data/com.ax.research/logs /sdcard/Android/data/com.ax.research/metadata
 adb pull /sdcard/Android/data/com.ax.research ./device-out
 ```
+
+### 3.1 Remove pulled reports from the device
+Only after confirming the pull worked (`ls ./device-out/com.ax.research/reports`), delete the copies on the phone. Leave `metadata/` alone (the service's heartbeat file).
+```bash
+# reports only
+adb shell 'rm -f /sdcard/Android/data/com.ax.research/reports/report-*.html'
+# reports and debug logs
+adb shell 'rm -f /sdcard/Android/data/com.ax.research/reports/report-*.html /sdcard/Android/data/com.ax.research/logs/debug-*.log'
+# check they are gone
+adb shell ls -l /sdcard/Android/data/com.ax.research/reports /sdcard/Android/data/com.ax.research/logs
+```
+If the service is On, today's files are simply recreated on the next write (reports: after the next section is written, within ~30 s of typing; log: immediately). To avoid losing the current open sections, switch the service Off first (or wait ~30 s after typing). Deleting is permanent; the Mac copy in `./device-out` is then the only one.
+
 Section layout in the HTML (one block per field and keyboard): header row `app · field · keyboard · start · end · event count`, then **Typing text** (retained green, deleted red/struck) and **Final Text**. A section is written after `AX_SECTION_IDLE_MS` (default 30 s) without edits, or when you switch keyboard/field, or when the service stops — so wait ~30 s before looking.
 
 ## 4. Test checklist
