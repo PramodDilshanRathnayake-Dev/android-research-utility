@@ -42,34 +42,41 @@ class PeerReader(private val onSource: (pkg: String, viewId: String?) -> Unit) {
         var best: String? = null
         var bestScore = 0
         var bestId: String? = null
-        val seen = ArrayList<String>() // id|class|t(ext)/d(esc) of top-region nodes, for diagnostics (no text)
-        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        for (i in 0 until root.childCount) root.getChild(i)?.let { queue.add(it to 1) }
+        val seen = ArrayList<String>() // text-bearing nodes only: id|class|flags (t=text d=desc e=editable h=under header x=empty bounds); never the text
+        // (node, depth, underHeader): anything below a toolbar/title/header container counts as header even if its bounds are odd
+        val queue = ArrayDeque<Triple<AccessibilityNodeInfo, Int, Boolean>>()
+        for (i in 0 until root.childCount) root.getChild(i)?.let { queue.add(Triple(it, 1, false)) }
         var visited = 0
         while (queue.isNotEmpty()) {
-            val (n, depth) = queue.removeFirst()
+            val (n, depth, inHeader) = queue.removeFirst()
+            var header = inHeader
             try {
                 visited++
-                if (visited > 800) continue
+                if (visited > 1000) continue
+                val id = n.viewIdResourceName?.lowercase()
+                if (id != null && headerContainers.any { id.contains(it) }) header = true
                 val b = Rect(); n.getBoundsInScreen(b)
-                val inTop = !b.isEmpty && b.centerY() <= topLimit
-                if (inTop && !n.isEditable) {
-                    val cls = n.className?.toString().orEmpty()
+                val inTop = header || (!b.isEmpty && b.centerY() <= topLimit)
+                val cls = n.className?.toString().orEmpty()
+                val editable = n.isEditable
+                // an editable field only counts when it is the recipient / "to" field of a composer
+                val recipientField = editable && id != null && recipientHints.any { id.contains(it) }
+                if (inTop && (!editable || recipientField)) {
                     val isButton = cls.endsWith("Button") || cls.endsWith("ImageView") || n.isCheckable
                     val raw = n.text?.toString()?.takeIf { it.isNotBlank() }
                         ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() && !isButton }
-                    val id = n.viewIdResourceName?.lowercase()
-                    if (seen.size < 14) seen.add("${id?.substringAfter(':') ?: "-"}|${cls.substringAfterLast('.')}|${if (n.text.isNullOrBlank()) "" else "t"}${if (n.contentDescription.isNullOrBlank()) "" else "d"}")
-                    val title = PeerFormat.plausibleTitle(raw)
+                    if (raw != null && seen.size < 24) seen.add("${id?.substringAfter(':') ?: "-"}|${cls.substringAfterLast('.')}|${if (n.text.isNullOrBlank()) "" else "t"}${if (n.contentDescription.isNullOrBlank()) "" else "d"}${if (editable) "e" else ""}${if (header) "h" else ""}${if (b.isEmpty) "x" else ""}")
+                    val title = PeerFormat.plausibleTitle(if (recipientField) raw?.let { cleanRecipients(it) } else raw)
                     if (title != null && !isButton) {
                         val isId = id != null && hints.any { id.contains(it) } && vetoes.none { id.contains(it) }
                         val vetoed = id != null && vetoes.any { id.contains(it) }
-                        val score = (if (isId) 3 else 1) + (if (cls.endsWith("TextView")) 1 else 0) - (if (vetoed) 1 else 0)
-                        // earlier (higher on screen) wins ties: BFS order is top-to-bottom, so strict > keeps the first
+                        val score = (if (isId) 3 else 1) + (if (header) 1 else 0) + (if (cls.endsWith("TextView")) 1 else 0) +
+                            (if (recipientField) 3 else 0) - (if (vetoed) 1 else 0)
+                        // BFS order is top-to-bottom, so strict > keeps the earliest of equal scores
                         if (score > bestScore) { bestScore = score; best = title; bestId = n.viewIdResourceName }
                     }
                 }
-                if (depth < 14 && visited <= 800) for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it to depth + 1) }
+                if (depth < 16 && visited <= 1000) for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(Triple(it, depth + 1, header)) }
             } finally {
                 // children enqueued above are new references; this node's own reference is released here
                 n.recycle()
@@ -79,4 +86,16 @@ class PeerReader(private val onSource: (pkg: String, viewId: String?) -> Unit) {
         if (lastSource[pkg] != sig) { lastSource[pkg] = sig; onSource(pkg, sig) }
         return best
     }
+
+    /** "Dil, " / "Dil;Sam" / "Dil <0717…>," -> "Dil" / "Dil, Sam" / "Dil". Placeholder hints like "Recipients" are rejected. */
+    private fun cleanRecipients(raw: String): String? {
+        val parts = raw.split(',', ';').map { it.substringBefore('<').trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        val joined = parts.joinToString(", ")
+        return if (joined.lowercase() in placeholders) null else joined
+    }
+
+    private val headerContainers = listOf("toolbar", "title", "header", "action_bar", "actionbar", "recipient")
+    private val recipientHints = listOf("recipient", "to_field", "address", "contact")
+    private val placeholders = setOf("recipients", "to", "enter recipients", "enter name or number", "type a name or number")
 }
