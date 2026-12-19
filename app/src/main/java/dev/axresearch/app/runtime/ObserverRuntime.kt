@@ -49,6 +49,7 @@ class ObserverRuntime(private val app: Application) {
     init {
         log.i("process", "start pid=${android.os.Process.myPid()} v=${versionName()} android=${Build.VERSION.RELEASE}/api${Build.VERSION.SDK_INT} device=${Build.MANUFACTURER}/${Build.MODEL}")
         log.i("config", ObserverConfig.describe())
+        if (!ObserverConfig.sensitiveFilterOn) log.w("config", "SENSITIVE FILTER IS OFF (AX_SENSITIVE_FILTER=OFF): password/auth/payment fields are being written to reports in clear text")
         log.i("storage", "root=${gateway.root.absolutePath} fallbackToInternal=${gateway.usedFallback}" +
             if (gateway.usedFallback) " (external app-specific dir unavailable)" else "")
         if (gateway.usedFallback) log.w("storage", "external storage not writable; using internal files dir, reports will not be under /Android/data")
@@ -163,7 +164,7 @@ class ObserverRuntime(private val app: Application) {
     private fun process(raw: RawEvent) {
         if (!ObserverConfig.isCaptured(raw.sourcePackage, app.packageName)) { counters.inc("skippedByConfig"); return }
         val k = ime.current()
-        val ev = EventSanitizer.sanitize(raw, k.label, k.hint, ObserverConfig.maxTextCodePoints)
+        val ev = EventSanitizer.sanitize(raw, k.label, k.hint, ObserverConfig.maxTextCodePoints, ObserverConfig.sensitiveFilterOn)
         counters.recordEvent(ev)
         lastEventMs = ev.timestampMs
         sinceStatsEvents++

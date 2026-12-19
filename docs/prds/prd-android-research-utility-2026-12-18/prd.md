@@ -41,7 +41,7 @@ Other people; Play Store distribution; remote management; licensing/enrollment.
 
 ### 2.3 Key User Journeys
 - **UJ-1.** Owner installs the APK (adb), enables **com.ax.research** in Android Accessibility Settings (or via the documented adb command), and uses the phone normally.
-- **UJ-2.** Owner types in any app with any installed keyboard; later opens `log-reports/log-report-<date>.html` and reviews sections.
+- **UJ-2.** Owner types in any app with any installed keyboard; later opens `reports/log-report-<date>.html` and reviews sections.
 - **UJ-3.** Owner switches keyboards and compares sections, whose keyboard column shows the keyboard actually used.
 - **UJ-4.** Something misbehaves; the owner reads `logs/debug-<date>.log` to trace lifecycle events and counts.
 
@@ -90,7 +90,7 @@ While enabled the service observes text-change events from **all** installed app
 Counts by type, package and keyboard are kept in memory and summarized in the debug log (every `AX_STATS_INTERVAL_MS`, and on stop).
 
 ### 4.4 Sensitive Input Protection
-Unchanged in force: a mandatory, fail-closed filter with no configuration switch sits between every event and storage.
+A fail-closed filter sits between every event and storage and is **ON by default**. Revision 2 adds one deliberate, build-time-only research switch, `AX_SENSITIVE_FILTER` (ON|OFF, §4.10), so the owner can observe how password-like fields behave on the dedicated test phone. OFF is never the default, cannot change at runtime, is WARN-logged at every start and is stamped in each day's report header.
 #### FR-8: Password-field detection — password nodes never persisted.
 #### FR-9: Conservative classification — auth/payment/OTP hints, card numbers, short digit-only codes, ambiguous and unlabeled WebView fields are withheld.
 #### FR-10: Cross-surface coverage — native and WebView fields, with documented limitations (§4.9).
@@ -109,7 +109,7 @@ Reports are retained 12 months (default); sections still open are flushed when i
 
 ### 4.6 Daily HTML Log Report
 #### FR-15: HTML report format
-One file per day: `log-reports/log-report-<YYYY-MM-DD>.html`, UTF-8, self-contained (inline CSS, no network). The current day's file is **appended** with each new section until midnight; a new file starts the next day. Layout follows the owner's sheet, one block per section:
+One file per day: `reports/log-report-<YYYY-MM-DD>.html`, UTF-8, self-contained (inline CSS, no network). The current day's file is **appended** with each new section until midnight; a new file starts the next day. Layout follows the owner's sheet, one block per section:
 
 | Row | Content |
 | --- | --- |
@@ -129,13 +129,13 @@ All output lives under the app data root and nothing is written at the device ro
 
 | Path | Content |
 | --- | --- |
-| `/Android/data/com.ax.research/log-reports/log-report-<date>.html` | daily report (FR-15) |
+| `/Android/data/com.ax.research/reports/log-report-<date>.html` | daily report (FR-15) |
 | `/Android/data/com.ax.research/logs/debug-<date>.log` | daily debug log (FR-23) |
-| `/Android/data/com.ax.research/meta-data/` | optional small supporting files (e.g. `state.json` heartbeat); never raw text |
+| `/Android/data/com.ax.research/metadata/` | optional small supporting files (e.g. `state.json` heartbeat); never raw text |
 
 (Concretely the external app-specific directory of the package, `getExternalFilesDir(null)`'s parent. On Android 10 this folder is reachable in the device file manager.) Diagnostics/session JSONL, `lifecycle.jsonl` and `counters.json` are not kept.
 #### FR-19: Retention
-Default 12 months (365 days, configurable only at build time). Files in `log-reports` and `logs` dated older than the window are deleted by a sweep at service start and once per day. **Delete all data** is done manually by deleting the files in the folders above.
+Default 12 months (365 days, configurable only at build time). Files in `reports` and `logs` dated older than the window are deleted by a sweep at service start and once per day. **Delete all data** is done manually by deleting the files in the folders above.
 #### FR-20: *(removed — SAF export dropped; files are retrieved from the folder)*
 #### FR-23: Debug log
 `debug-<date>.log` is appended daily (one file per date). It records: service connect/unbind/interrupt/destroy with run id; reboot/unclean-shutdown detection; configuration in effect (non-secret); section open/close/flush with counts; filter withhold counts by reason; queue drops; worker errors with exception class and stack; storage failures; retention sweeps; periodic `STATS`; stop. It never contains typed text. Failure to write one log must never break event processing.
@@ -166,10 +166,11 @@ All former UI settings are code-level configuration in `config/ax-research.env` 
 | `AX_SECTION_IDLE_MS` | `30000` | flush a field's open section after this idle time |
 | `AX_QUEUE_CAPACITY` | `512` | bounded event queue |
 | `AX_STATS_INTERVAL_MS` | `300000` | debug-log STATS cadence |
-| `AX_HEARTBEAT_INTERVAL_MS` | `60000` | `meta-data/state.json` heartbeat |
+| `AX_HEARTBEAT_INTERVAL_MS` | `60000` | `metadata/state.json` heartbeat |
 | `AX_DEBUG_LEVEL` | `DEBUG` | `ERROR` \| `WARN` \| `INFO` \| `DEBUG` |
-| `AX_REPORT_DIR` / `AX_LOG_DIR` / `AX_META_DIR` | `log-reports` / `logs` / `meta-data` | sub-folder names |
+| `AX_REPORT_DIR` / `AX_LOG_DIR` / `AX_META_DIR` | `reports` / `logs` / `metadata` | sub-folder names |
 | `AX_MAX_TEXT_CODE_POINTS` | `20000` | per-event text cap |
+| `AX_SENSITIVE_FILTER` | `ON` | `ON` = existing behaviour; `OFF` = research only, sensitive fields stored in clear text (FR-8..10 suspended) |
 
 ## 5. Non-Goals
 Not a keyboard or typing harness; no in-app text field (there is no UI at all); not multi-user/Play Store; no enrollment; no invisible-daemon claim; no defeat of password protections; no notifications/overlays; no network.

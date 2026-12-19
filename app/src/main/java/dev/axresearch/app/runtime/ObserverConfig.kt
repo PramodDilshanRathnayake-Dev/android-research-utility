@@ -22,12 +22,13 @@ object ObserverConfig {
     val logDir: String = BuildConfig.AX_LOG_DIR
     val metaDir: String = BuildConfig.AX_META_DIR
     val maxTextCodePoints: Int = BuildConfig.AX_MAX_TEXT_CODE_POINTS
+    val sensitiveFilterOn: Boolean = BuildConfig.AX_SENSITIVE_FILTER_ON
 
     /** Non-secret, one line: logged at every service start so a log explains the build that produced it. */
     fun describe(): String =
         "serviceId=$serviceId retentionDays=$retentionDays sessionTtlMs=$sessionTtlMs targets=${if (targetPackages.isEmpty()) "ALL" else targetPackages.size.toString()} " +
             "excluded=${excludePackages.size} sectionIdleMs=$sectionIdleMs queue=$queueCapacity statsMs=$statsIntervalMs heartbeatMs=$heartbeatIntervalMs " +
-            "level=$debugLevel dirs=$reportDir/$logDir/$metaDir maxText=$maxTextCodePoints debuggable=${BuildConfig.DEBUG}"
+            "level=$debugLevel dirs=$reportDir/$logDir/$metaDir maxText=$maxTextCodePoints sensitiveFilter=${if (sensitiveFilterOn) "ON" else "OFF"} debuggable=${BuildConfig.DEBUG}"
 
     fun isCaptured(pkg: String, own: String): Boolean =
         pkg != own && pkg !in excludePackages && (targetPackages.isEmpty() || pkg in targetPackages)

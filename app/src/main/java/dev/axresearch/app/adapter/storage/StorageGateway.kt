@@ -57,7 +57,7 @@ class StorageGateway(context: Context) {
 
     /** FR-15: appends rows to the day's report, keeping the file valid HTML (see [ReportFile]). */
     @Synchronized
-    fun appendSection(date: String, rowsHtml: String) = ReportFile.append(reportFile(date), date, rowsHtml)
+    fun appendSection(date: String, rowsHtml: String) = ReportFile.append(reportFile(date), date, rowsHtml, ObserverConfig.sensitiveFilterOn)
 
     /** FR-23: one debug log per day, append-only. */
     @Synchronized

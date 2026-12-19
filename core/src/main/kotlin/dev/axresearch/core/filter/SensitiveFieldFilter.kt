@@ -31,13 +31,15 @@ object SensitiveFieldFilter {
     )
     private val paymentShort = listOf("card", "cvv", "cvc", "ssn", "acct", "upi")
 
-    fun classify(raw: RawEvent): WithholdReason? = try {
-        classifyUnsafe(raw)
+    /** [filterOn] = false is a build-time research switch (AX_SENSITIVE_FILTER=OFF); the default is always ON. */
+    fun classify(raw: RawEvent, filterOn: Boolean = true): WithholdReason? = try {
+        classifyUnsafe(raw, filterOn)
     } catch (_: Throwable) {
         WithholdReason.FILTER_ERROR
     }
 
-    private fun classifyUnsafe(raw: RawEvent): WithholdReason? {
+    private fun classifyUnsafe(raw: RawEvent, filterOn: Boolean): WithholdReason? {
+        if (!filterOn) return null
         val s = raw.signals
         if (s.isPassword) return WithholdReason.PASSWORD
         if (isPasswordInputType(s.inputType)) return WithholdReason.PASSWORD
@@ -110,8 +112,8 @@ object SensitiveFieldFilter {
 object EventSanitizer {
     const val HARD_CAP_CODE_POINTS = 20_000
 
-    fun sanitize(raw: RawEvent, keyboardLabel: String, imeHint: String, maxCodePoints: Int = HARD_CAP_CODE_POINTS): ObservedEvent {
-        val reason = SensitiveFieldFilter.classify(raw)
+    fun sanitize(raw: RawEvent, keyboardLabel: String, imeHint: String, maxCodePoints: Int = HARD_CAP_CODE_POINTS, filterOn: Boolean = true): ObservedEvent {
+        val reason = SensitiveFieldFilter.classify(raw, filterOn)
         val text: SafeText
         val before: SafeText
         if (reason != null) {

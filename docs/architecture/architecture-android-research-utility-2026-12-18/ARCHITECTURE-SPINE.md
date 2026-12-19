@@ -41,9 +41,9 @@ graph LR
 - **Binds:** FR-6, FR-8, FR-9, FR-10, FR-12, FR-15
 - **Rule:** Raw `CharSequence` never leaves `adapter.service`; it becomes `SafeText` (`Clear` | `Withheld`) at the boundary. Reconstruction and rendering accept only `SafeText`/`ObservedEvent`.
 
-### AD-2 — Filter is fail-closed and has no off switch  *(unchanged)*
+### AD-2 — Filter is fail-closed; the only off switch is a build-time research flag
 - **Binds:** FR-8, FR-9, FR-10
-- **Rule:** `Clear` only when positively non-sensitive; unknown/ambiguous/exception → `Withheld`. No env key, build flag or setting loosens it. Filter rules live in `:core` with golden tests.
+- **Rule:** `Clear` only when positively non-sensitive; unknown/ambiguous/exception → `Withheld`. Default ON. The single exception is `AX_SENSITIVE_FILTER=OFF` (compiled into `BuildConfig`, no runtime control): it skips `classifyUnsafe`, is WARN-logged at every start and shown in the report header. No other key loosens the filter. Filter rules live in `:core` with golden tests.
 
 ### AD-3 — Single ingress, snapshot-then-queue  *(unchanged)*
 - **Binds:** FR-1, FR-3, FR-6
@@ -61,11 +61,11 @@ graph LR
 ### AD-6 — Files: one HTML per day, one log per day, one writer
 - **Binds:** FR-15, FR-18, FR-19, FR-23, FR-24
 - **Prevents:** scattered stores, files at the device root, corrupted appends.
-- **Rule:** `StorageGateway` is the only writer (synchronized). Root = `getExternalFilesDir(null).parentFile` (= `/Android/data/com.ax.research`), falling back to `filesDir` (logged); never any shared/root path. Layout: `log-reports/log-report-<date>.html`, `logs/debug-<date>.log`, `meta-data/*.json` (small, no text). The daily HTML (`core/report/ReportFile`) is created with header and a constant footer; each new section is appended by truncating the footer, writing rows and re-writing the footer, so the file is always valid HTML. Dates use the device's local date; day rollover happens on write. Retention (`AX_RETENTION_DAYS`, default 365) deletes dated files in `log-reports` and `logs`, at service start and once per day. No JSONL stores, no Room/SQLite, no TXT/JSON report formats.
+- **Rule:** `StorageGateway` is the only writer (synchronized). Root = `getExternalFilesDir(null).parentFile` (= `/Android/data/com.ax.research`), falling back to `filesDir` (logged); never any shared/root path. Layout: `reports/log-report-<date>.html`, `logs/debug-<date>.log`, `metadata/*.json` (small, no text). The daily HTML (`core/report/ReportFile`) is created with header and a constant footer; each new section is appended by truncating the footer, writing rows and re-writing the footer, so the file is always valid HTML. Dates use the device's local date; day rollover happens on write. Retention (`AX_RETENTION_DAYS`, default 365) deletes dated files in `reports` and `logs`, at service start and once per day. No JSONL stores, no Room/SQLite, no TXT/JSON report formats.
 
 ### AD-7 — Reports are the only place text is kept
 - **Binds:** FR-6, FR-13, FR-15
-- **Rule:** User text is written only inside the daily HTML report. The debug log, meta-data files and counters contain ids, counts, class names and reasons — never text. Report generation is incremental per section, so there is no raw intermediate log to delete.
+- **Rule:** User text is written only inside the daily HTML report. The debug log, metadata files and counters contain ids, counts, class names and reasons — never text. Report generation is incremental per section, so there is no raw intermediate log to delete.
 
 ### AD-8 — Offline by construction  *(unchanged)*
 - **Rule:** No `INTERNET` permission, `allowBackup=false`, no networking/analytics library, no SAF export. Data leaves the device only by the owner copying files.
@@ -76,7 +76,7 @@ graph LR
 
 ### AD-10 — Stop means the service is disabled
 - **Binds:** FR-2, FR-1
-- **Rule:** There is no in-app stop. The owner disables the service in Android Settings (or uninstalls). On `onUnbind`/`onDestroy` the runtime flushes all open sections, writes final STATS and a clean-stop marker to `meta-data/state.json`, and logs the event. At the next start, a state file without a clean-stop marker is logged as an unclean end (reboot/kill) with the last heartbeat time.
+- **Rule:** There is no in-app stop. The owner disables the service in Android Settings (or uninstalls). On `onUnbind`/`onDestroy` the runtime flushes all open sections, writes final STATS and a clean-stop marker to `metadata/state.json`, and logs the event. At the next start, a state file without a clean-stop marker is logged as an unclean end (reboot/kill) with the last heartbeat time.
 
 ### AD-11 — No out-of-app indicators and no UI
 - **Binds:** FR-1, FR-21
@@ -85,7 +85,7 @@ graph LR
 ### AD-12 — Configuration is compiled in
 - **Binds:** FR-22
 - **Prevents:** a hidden runtime settings surface; undocumented knobs.
-- **Rule:** `config/ax-research.env` (committed, every key present with default and comment) plus optional untracked `config/ax-research.local.env` override are read by Gradle (`app/build.gradle.kts`) and emitted as `BuildConfig` constants and the `applicationId`. `ObserverConfig` (in `:app`) is the only reader of `BuildConfig`; `:core` receives values as constructor arguments. Unknown keys fail the build; invalid numbers fail the build. The filter has no key.
+- **Rule:** `config/ax-research.env` (committed, every key present with default and comment) plus optional untracked `config/ax-research.local.env` override are read by Gradle (`app/build.gradle.kts`) and emitted as `BuildConfig` constants and the `applicationId`. `ObserverConfig` (in `:app`) is the only reader of `BuildConfig`; `:core` receives values as constructor arguments. Unknown keys fail the build; invalid numbers fail the build. `AX_SENSITIVE_FILTER` is the only key that touches the filter (AD-2).
 
 ### AD-13 — Debug log is the failure trace
 - **Binds:** FR-23

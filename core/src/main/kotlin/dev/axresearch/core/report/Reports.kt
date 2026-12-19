@@ -34,10 +34,12 @@ object DailyHtml {
         "td.lbl{width:1%;white-space:nowrap}.txt{white-space:pre-wrap;word-break:break-word}" +
         ".del{color:#d32f2f;text-decoration:line-through}.keep{color:#2e7d32}"
 
-    fun header(date: String): String =
+    fun header(date: String, filterOn: Boolean = true): String =
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>log-report-" + esc(date) + "</title><style>" + CSS +
             "</style></head><body>\n<h2>log report " + esc(date) + " &mdash; typing text: <span class=\"keep\">retained</span> / " +
-            "<span class=\"del\">deleted</span></h2>\n<table>\n"
+            "<span class=\"del\">deleted</span></h2>\n" +
+            (if (filterOn) "" else "<p class=\"del\"><b>SENSITIVE FILTER OFF (research build): password-like fields may appear below in clear text.</b></p>\n") +
+            "<table>\n"
 
     fun section(s: Section, zone: ZoneId = ZoneId.systemDefault()): String {
         fun t(ms: Long) = tsFmt.format(Instant.ofEpochMilli(ms).atZone(zone))

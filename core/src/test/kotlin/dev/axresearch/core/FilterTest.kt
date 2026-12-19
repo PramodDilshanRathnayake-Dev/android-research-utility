@@ -63,4 +63,10 @@ class FilterTest {
         val e = run(raw("Settings", signals(node = false, editable = false), EventTypes.WINDOW_STATE))
         assertIs<SafeText.Clear>(e.text)
     }
+
+    @Test fun `filter off research switch lets password text through but default is on`() {
+        val r = raw("hunter2", signals(isPassword = true))
+        assertEquals(SafeText.Withheld(WithholdReason.PASSWORD), EventSanitizer.sanitize(r, "k", "i").text)
+        assertEquals("hunter2", (EventSanitizer.sanitize(r, "k", "i", filterOn = false).text as SafeText.Clear).value)
+    }
 }

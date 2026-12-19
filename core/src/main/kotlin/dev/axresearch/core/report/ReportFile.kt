@@ -5,9 +5,9 @@ import java.io.RandomAccessFile
 
 /** Appends section rows to a daily report file, keeping it valid HTML (footer rewritten after every append). */
 object ReportFile {
-    fun append(f: File, date: String, rowsHtml: String) {
+    fun append(f: File, date: String, rowsHtml: String, filterOn: Boolean = true) {
         val footer = DailyHtml.FOOTER.toByteArray(Charsets.UTF_8)
-        if (!f.exists() || f.length() == 0L) f.writeBytes(DailyHtml.header(date).toByteArray(Charsets.UTF_8) + footer)
+        if (!f.exists() || f.length() == 0L) f.writeBytes(DailyHtml.header(date, filterOn).toByteArray(Charsets.UTF_8) + footer)
         RandomAccessFile(f, "rw").use { raf ->
             var pos = raf.length()
             if (pos >= footer.size) {

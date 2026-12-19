@@ -4,11 +4,11 @@
 
 | Path (device) | Content |
 | --- | --- |
-| `/Android/data/com.ax.research/log-reports/log-report-<date>.html` | daily report, appended all day |
+| `/Android/data/com.ax.research/reports/log-report-<date>.html` | daily report, appended all day |
 | `/Android/data/com.ax.research/logs/debug-<date>.log` | daily debug / trace log (never contains typed text) |
-| `/Android/data/com.ax.research/meta-data/state.json` | run id + heartbeat + clean-stop marker |
+| `/Android/data/com.ax.research/metadata/state.json` | run id + heartbeat + clean-stop marker |
 
-(Full path on the phone: `/sdcard/Android/data/com.ax.research/…`. On Android 10 (J6+) it is visible in the file manager; Android 11+ hides `Android/data`.)
+**Where in the file manager:** open *My Files* (Samsung) → **Internal storage** → `Android` → `data` → `com.ax.research`. This is the phone's built-in storage — no SD card is needed or used. (`/sdcard` and `/storage/emulated/0` in adb commands are just technical names for that same Internal storage, not a memory card.) On Android 10 (J6+) `Android/data` is visible; Android 11+ hides it. If the folders are missing, check the debug log's `storage` line: `fallbackToInternal=true` means files went to the app's private area instead (reachable only via `adb run-as` on the debug build).
 
 ## 1. Fresh build from source
 
@@ -63,10 +63,10 @@ No icon appears on the home screen; confirm with `adb shell pm list packages com
 
 ## 3. Reading the output
 
-On the phone: file manager → Internal storage → `Android/data/com.ax.research/log-reports/` → open `log-report-<today>.html` in a browser.
+On the phone: My Files → Internal storage → `Android/data/com.ax.research/reports/` → open `log-report-<today>.html` in a browser.
 From the Mac:
 ```bash
-adb shell ls -l /sdcard/Android/data/com.ax.research/log-reports /sdcard/Android/data/com.ax.research/logs /sdcard/Android/data/com.ax.research/meta-data
+adb shell ls -l /sdcard/Android/data/com.ax.research/reports /sdcard/Android/data/com.ax.research/logs /sdcard/Android/data/com.ax.research/metadata
 adb pull /sdcard/Android/data/com.ax.research ./device-out
 ```
 Section layout in the HTML (one block per field and keyboard): header row `app · field · keyboard · start · end · event count`, then **Typing text** (retained green, deleted red/struck) and **Final Text**. A section is written after `AX_SECTION_IDLE_MS` (default 30 s) without edits, or when you switch keyboard/field, or when the service stops — so wait ~30 s before looking.
@@ -76,7 +76,7 @@ Section layout in the HTML (one block per field and keyboard): header row `app �
 ### 4.1 Service up
 - [ ] Accessibility lists **com.ax.research**, status On; no home-screen icon, no notification.
 - [ ] `debug-<today>.log` has `process start`, `config`, `storage root=/storage/emulated/0/Android/data/com.ax.research fallbackToInternal=false`, `service_connected run=…`.
-- [ ] `meta-data/state.json` exists and `lastHeartbeat` advances every ~60 s.
+- [ ] `metadata/state.json` exists and `lastHeartbeat` advances every ~60 s.
 
 ### 4.2 Reconstruction per keyboard (Samsung done in rev. 1; repeat for Gboard and Helakuru when installed)
 In any installed app (Notes, Messages, Chrome form…): type `Hello world`; delete `world`, type `there`; Enter; second line; Sinhala `සිංහල අකුරු` incl. `ක්‍ෂ`/`ශ්‍රී`; `👍🏽` and `😀`; paste a sentence; accept an autocorrect. Wait ~30 s, then check:
@@ -96,6 +96,9 @@ adb pull /sdcard/Android/data/com.ax.research ./device-out
 grep -rc -E "ZQ7secretMARK|4111 1111|123456" ./device-out | grep -v ":0"
 ```
 - [ ] No output (zero hits). Debug-log `STATS` shows `withheld.password` / `withheld.ambiguous` … counters. Record any WebView field that was *not* withheld as a metadata gap.
+
+#### 4.4b Filter OFF experiment (research only)
+Set `AX_SENSITIVE_FILTER=OFF` in `config/ax-research.local.env`, rebuild (section 1) and reinstall. Expect: debug log WARN `SENSITIVE FILTER IS OFF`, a red "SENSITIVE FILTER OFF" line in the report header, and password-like fields appearing in clear text in the report. Use throw-away values only. Afterwards set it back to ON (or delete the line), rebuild, reinstall, and delete that day's report and log from the folder.
 
 ### 4.5 Always-on lifecycle (rev. 2 requirement)
 - [ ] Lock the screen for 10+ min, type after unlocking: still captured; no `service_unbound` in the log meanwhile.
