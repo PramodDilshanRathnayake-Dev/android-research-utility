@@ -101,25 +101,25 @@ Section layout in the HTML (one block per field and keyboard; the header row is 
 ## 4. Test checklist
 
 ### 4.1 Service up
-- [ ] Accessibility lists **com.ax.research**, status On; no home-screen icon, no notification.
-- [ ] `debug-<today>.log` has `process start`, `config`, `storage root=/storage/emulated/0/Android/data/com.ax.research fallbackToInternal=false`, `service_connected run=…`.
-- [ ] `metadata/state.json` exists and `lastHeartbeat` advances every ~60 s.
+- [x] Accessibility lists **com.ax.research**, status On; no home-screen icon, no notification.
+- [x] `debug-<today>.log` has `process start`, `config`, `storage root=/storage/emulated/0/Android/data/com.ax.research fallbackToInternal=false`, `service_connected run=…`.
+- [x] `metadata/state.json` exists and `lastHeartbeat` advances every ~60 s.
 
 ### 4.2 Reconstruction per keyboard (Samsung done in rev. 1; repeat for Gboard and Helakuru when installed)
 In any installed app (Notes, Messages, Chrome form…): type `Hello world`; delete `world`, type `there`; Enter; second line; Sinhala `සිංහල අකුරු` incl. `ක්‍ෂ`/`ශ්‍රී`; `👍🏽` and `😀`; paste a sentence; accept an autocorrect. Wait ~30 s, then check:
-- [ ] The section shows the **keyboard name actually used** (e.g. Samsung Keyboard / Gboard / Helakuru) and the right app package.
-- [ ] Final Text equals the field; deleted red, retained green in typing order.
-- [ ] Sinhala and emoji intact; Enter = line break; paste appears.
-- [ ] Debug log `section written … ops=<fields>/<diff>` lines give the EVENT_FIELDS vs SNAPSHOT_DIFF split (rev. 1 Samsung: 47/2).
+- [x] The section shows the **keyboard name actually used** (e.g. Samsung Keyboard / Gboard / Helakuru) and the right app package. *(Samsung Keyboard; Gboard/Helakuru not installed yet)*
+- [x] Final Text equals the field; deleted red, retained green in typing order. *(Samsung Keyboard)*
+- [ ] Sinhala and emoji intact; Enter = line break; paste appears. *(rev. 2: emoji and Enter seen OK; Sinhala and paste passed in rev. 1, not re-run)*
+- [x] Debug log `section written … ops=<fields>/<diff>` lines give the EVENT_FIELDS vs SNAPSHOT_DIFF split (rev. 1 Samsung: 47/2). *(rev. 2 Samsung: e.g. 46/0, 55/1, 54/1)*
 
 ### 4.2b Conversation contact in the field cell (FR-26)
 Test in Samsung Messages, WhatsApp and Messenger (with `READ_CONTACTS` granted). Open a chat with a **saved** contact, type a line, wait ~30 s.
-- [ ] The report's **field** cell has a second small line: `Name · number` (Messages, WhatsApp) or `Name` only (Messenger).
+- [x] The report's **field** cell has a second small line: `Name · number` (Messages, WhatsApp) or `Name` only (Messenger). *(tested: Samsung Messages `Dil · +94…`, WhatsApp `Dil · 07…`, Messenger name only)*
 - [ ] A chat with an **unsaved number**: shows the number (and no name). A **group chat**: shows the group title only.
 - [ ] Switch to a different chat and type: a new section with the other contact.
-- [ ] Debug log shows `peer title source pkg=… viewId=…` per app (WhatsApp verified: `conversation_contact_name`; Messenger shows the name). If a chat app shows **no** peer or the wrong text, the line reads `viewId=NONE top=id|class|flags ; …` — the text-bearing views near the top of the screen (flags: `t` text, `d` description, `e` editable, `h` under a header, `x` empty bounds; never the text itself). Send that line, or add a fragment of the right id to `AX_PEER_VIEW_IDS` in the local env, rebuild, retest.
+- [x] Debug log shows `peer title source pkg=… viewId=…` per app (WhatsApp verified: `conversation_contact_name`; Messenger shows the name). If a chat app shows **no** peer or the wrong text, the line reads `viewId=NONE top=id|class|flags ; …` — the text-bearing views near the top of the screen (flags: `t` text, `d` description, `e` editable, `h` under a header, `x` empty bounds; never the text itself). Send that line, or add a fragment of the right id to `AX_PEER_VIEW_IDS` in the local env, rebuild, retest. *(WhatsApp `conversation_contact_name`, Samsung Messages `composer_title_number`)*
 - [ ] Samsung Messages: the header is read from the `composer_*` toolbar or the recipient field. Test both an existing conversation and a new message with a recipient chosen. This is the least certain app; expect to tune it from the `NONE top=…` line.
-- [ ] The debug log never contains the name or number (`grep` for a contact name in `logs/` returns nothing).
+- [x] The debug log never contains the name or number (`grep` for a contact name in `logs/` returns nothing). *(grep of the pulled log: 0 hits)*
 
 ### 4.3 Google Sheets regression (FR-25)
 In Google Sheets type several words in a cell, press Enter (cell commits), type in the next cell.
