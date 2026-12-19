@@ -17,19 +17,25 @@ class ObserverService : AccessibilityService() {
         val rt = AxApp.runtime
         val raw = try {
             EventSnapshotter.snapshot(event)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
             rt.counters.inc("snapshotErrors")
+            if (rt.counters.get("snapshotErrors") <= 20) rt.log.e("snapshot", "snapshot failed type=${event.eventType}", t)
             null
         } ?: return
         rt.queue.offer(raw)
     }
 
     override fun onInterrupt() {
-        AxApp.runtime.lifecycle("service_interrupted")
+        AxApp.runtime.onServiceInterrupted()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        AxApp.runtime.onServiceUnbound(this)
+        AxApp.runtime.onServiceUnbound(this, "service_unbound (disabled in settings or system unbind)")
         return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        AxApp.runtime.log.i("service", "destroyed")
+        super.onDestroy()
     }
 }

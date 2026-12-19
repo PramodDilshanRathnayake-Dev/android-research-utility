@@ -1,129 +1,119 @@
 package dev.axresearch.app.runtime
 
 import android.app.Application
-import android.content.ComponentName
-import android.content.Context
+import android.os.Build
 import android.os.SystemClock
-import android.provider.Settings as AndroidSettings
+import android.provider.Settings
+import dev.axresearch.app.adapter.ime.ImeResolver
 import dev.axresearch.app.adapter.service.ObserverService
 import dev.axresearch.app.adapter.storage.StorageGateway
 import dev.axresearch.core.filter.EventSanitizer
 import dev.axresearch.core.model.EventTypes
 import dev.axresearch.core.model.RawEvent
-import dev.axresearch.core.model.SafeText
-import dev.axresearch.core.reconstruct.Reconstructor
-import dev.axresearch.core.report.HtmlReport
-import dev.axresearch.core.report.ReportMeta
-import dev.axresearch.core.report.TxtReport
-import dev.axresearch.core.session.SessionController
-import dev.axresearch.core.session.SessionInfo
-import dev.axresearch.core.session.SessionState
+import dev.axresearch.core.reconstruct.Section
+import dev.axresearch.core.reconstruct.SectionTracker
+import dev.axresearch.core.report.DailyHtml
 import dev.axresearch.core.store.Counters
 import dev.axresearch.core.store.DropQueue
-import dev.axresearch.core.store.ObservedEventCodec
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
-/** Single in-process wiring object (no DI framework). The router lives here: queue -> filter -> passive log / session log. */
+/**
+ * Single in-process wiring object. Router: queue -> filter -> counters + section tracker -> daily HTML report.
+ * The "run" (session) is implicit: service connect -> service unbind (or TTL rollover when configured).
+ */
 class ObserverRuntime(private val app: Application) {
-    val settings = Settings(app)
-    val gateway = StorageGateway(app.filesDir)
+    val gateway = StorageGateway(app)
+    val log = DebugLog(gateway, ObserverConfig.debugLevel)
     val counters = Counters()
-    val queue = DropQueue<RawEvent>(512)
-    val controller = SessionController(
-        { SystemClock.elapsedRealtime() },
-        { System.currentTimeMillis() },
-        { UUID.randomUUID().toString() },
-    )
-
-    @Volatile var service: ObserverService? = null
-        private set
-    val connected: Boolean get() = service != null
-
+    val queue = DropQueue<RawEvent>(ObserverConfig.queueCapacity)
+    private val ime = ImeResolver(app)
+    private val trackerLock = Any()
+    private val tracker = SectionTracker(ObserverConfig.sectionIdleMs, ::writeSection) { log.d("section", it) }
     private val control = Executors.newSingleThreadExecutor()
-    private val sessionIme = ConcurrentHashMap<String, MutableSet<String>>()
+
+    @Volatile private var service: ObserverService? = null
+    @Volatile private var runId = "none"
+    @Volatile private var runStartMono = 0L
+    @Volatile private var runStartWall = 0L
+    @Volatile private var lastEventMs = 0L
     private var lastDropped = 0L
-    private var lastFlush = 0L
+    private var lastStats = 0L
+    private var lastHeartbeat = 0L
     private var lastSweepDay: LocalDate? = null
-    private var imeCache = "unknown"
-    private var imeCachedAt = 0L
+    private val workerErrors = AtomicInteger()
+    private var sinceStatsEvents = 0L
 
     init {
-        gateway.loadCounters()?.let { counters.load(it) }
-        counters.markClean()
-        controller.onEnded = { ended -> control.execute { finishSession(ended) } }
+        log.i("process", "start pid=${android.os.Process.myPid()} v=${versionName()} android=${Build.VERSION.RELEASE}/api${Build.VERSION.SDK_INT} device=${Build.MANUFACTURER}/${Build.MODEL}")
+        log.i("config", ObserverConfig.describe())
+        log.i("storage", "root=${gateway.root.absolutePath} fallbackToInternal=${gateway.usedFallback}" +
+            if (gateway.usedFallback) " (external app-specific dir unavailable)" else "")
+        if (gateway.usedFallback) log.w("storage", "external storage not writable; using internal files dir, reports will not be under /Android/data")
         Thread({ workerLoop() }, "ax-worker").also { it.isDaemon = true }.start()
     }
+
+    private fun versionName() = try { app.packageManager.getPackageInfo(app.packageName, 0).versionName } catch (_: Exception) { "?" }
 
     // ---- service lifecycle -------------------------------------------------------------------------------------
 
     fun onServiceConnected(s: ObserverService) {
         service = s
-        lifecycle("service_connected")
-        control.execute { sweepNow() }
+        beginRun("service_connected")
+        control.execute { sweepNow("service_start") }
     }
 
-    fun onServiceUnbound(s: ObserverService) {
+    fun onServiceUnbound(s: ObserverService, why: String) {
         if (service === s) service = null
-        lifecycle("service_unbound")
-        controller.stop()
+        endRun(why)
     }
 
-    fun lifecycle(message: String) {
-        gateway.appendLifecycle(ObservedEventCodec.lifecycle(System.currentTimeMillis(), message))
-    }
+    fun onServiceInterrupted() = log.w("service", "interrupted run=$runId (system asked the service to stop feedback)")
 
-    // ---- commands from the UI ----------------------------------------------------------------------------------
-
-    fun startSession(target: String, ttlMs: Long, keyboardLabel: String): String? {
-        if (!isServiceEnabled(app)) return "Enable the accessibility service first (Settings → Accessibility)."
-        return when (val r = controller.start(target, ttlMs, keyboardLabel)) {
-            is SessionController.StartResult.Rejected -> r.why
-            is SessionController.StartResult.Started -> {
-                settings.lastTarget = target
-                settings.lastKeyboard = keyboardLabel
-                settings.ttlMs = ttlMs
-                lifecycle("session_started ${r.info.id} target=$target kb=$keyboardLabel ttlMs=$ttlMs")
-                null
+    private fun beginRun(reason: String) {
+        runId = UUID.randomUUID().toString()
+        runStartMono = SystemClock.elapsedRealtime()
+        runStartWall = System.currentTimeMillis()
+        val prev = gateway.readMeta(STATE_FILE)
+        val bootCount = bootCount()
+        log.i("lifecycle", "$reason run=$runId ttlMs=${ObserverConfig.sessionTtlMs} bootCount=$bootCount")
+        if (prev != null) {
+            val prevClean = Regex("\"cleanStop\":true").containsMatchIn(prev)
+            val prevRun = Regex("\"runId\":\"([^\"]*)\"").find(prev)?.groupValues?.get(1) ?: "?"
+            val hb = Regex("\"lastHeartbeat\":(\\d+)").find(prev)?.groupValues?.get(1)?.toLongOrNull()
+            val prevBoot = Regex("\"bootCount\":(-?\\d+)").find(prev)?.groupValues?.get(1)?.toIntOrNull()
+            if (!prevClean) {
+                val gap = if (hb != null) "${(System.currentTimeMillis() - hb) / 1000}s ago" else "unknown"
+                val rebooted = prevBoot != null && bootCount >= 0 && prevBoot != bootCount
+                log.w("lifecycle", "previous run $prevRun ended uncleanly (last heartbeat $gap) cause=${if (rebooted) "device reboot" else "process killed/crashed or service disabled while device off"}")
+            } else {
+                log.i("lifecycle", "previous run $prevRun ended cleanly")
             }
+            if (prevBoot != null && bootCount >= 0 && prevBoot != bootCount) log.i("lifecycle", "device reboot detected ($prevBoot -> $bootCount); service re-bound automatically")
+        }
+        writeState(cleanStop = false)
+    }
+
+    private fun endRun(why: String) {
+        synchronized(trackerLock) { tracker.flushAll("SERVICE_STOP") }
+        logStats("stop")
+        val secs = (SystemClock.elapsedRealtime() - runStartMono) / 1000
+        log.i("lifecycle", "$why run=$runId durationSec=$secs")
+        writeState(cleanStop = true)
+    }
+
+    private fun writeState(cleanStop: Boolean) {
+        try {
+            gateway.writeMeta(STATE_FILE, "{\"runId\":\"$runId\",\"startedAt\":$runStartWall,\"lastHeartbeat\":${System.currentTimeMillis()}," +
+                "\"bootCount\":${bootCount()},\"cleanStop\":$cleanStop}")
+        } catch (t: Throwable) {
+            log.e("meta", "state write failed", t)
         }
     }
 
-    fun stopSession() { controller.stop() }
-
-    /** FR-2 / AD-10: ends any session and disables the accessibility service itself. */
-    fun stopAll() {
-        controller.stop()
-        lifecycle("stop_all")
-        service?.disableSelf()
-    }
-
-    /** Builds an interim report for the active session without ending it. Runs on the control thread. */
-    fun generateInterimReport(onDone: (String) -> Unit) {
-        control.execute {
-            val info = controller.activeInfo()
-            if (info == null) { onDone("No active session. Reports are generated automatically when a session ends."); return@execute }
-            val name = writeReports(info, System.currentTimeMillis(), "ACTIVE", interim = true)
-            onDone("Interim report written: $name")
-        }
-    }
-
-    fun securelyWipeAll(): Int {
-        controller.stop()
-        val n = gateway.wipeAll()
-        counters.clear()
-        return n
-    }
-
-    fun runSweepNow(onDone: (String) -> Unit) = control.execute {
-        val r = sweepNow()
-        onDone("Retention sweep: ${r.deleted} deleted, ${r.failed} failed")
-    }
+    private fun bootCount(): Int = try { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1) } catch (_: Throwable) { -1 }
 
     // ---- worker ------------------------------------------------------------------------------------------------
 
@@ -131,110 +121,90 @@ class ObserverRuntime(private val app: Application) {
         while (true) {
             try {
                 val raw = queue.poll(1000)
-                if (raw != null) process(raw)
-                controller.state() // lazily applies TTL expiry
+                if (raw != null) {
+                    try { process(raw) } catch (t: Throwable) { onWorkerError("process", t) }
+                }
                 housekeeping()
-            } catch (_: Throwable) {
-                counters.inc("workerErrors")
+            } catch (t: Throwable) {
+                onWorkerError("loop", t)
             }
         }
     }
 
+    private fun onWorkerError(where: String, t: Throwable) {
+        counters.inc("workerErrors")
+        val n = workerErrors.incrementAndGet()
+        if (n <= 50 || n % 100 == 0) log.e("worker", "error #$n in $where run=$runId", t)
+    }
+
     private fun housekeeping() {
-        val now = SystemClock.elapsedRealtime()
+        val mono = SystemClock.elapsedRealtime()
+        val wall = System.currentTimeMillis()
         val d = queue.dropped
-        if (d > lastDropped) { counters.inc("dropped", d - lastDropped); lastDropped = d }
-        if (counters.dirty && now - lastFlush > 10_000) {
-            gateway.saveCounters(counters.toJson())
-            counters.markClean()
-            lastFlush = now
+        if (d > lastDropped) {
+            log.w("queue", "dropped ${d - lastDropped} events (queue full, total $d)")
+            counters.inc("dropped", d - lastDropped); lastDropped = d
         }
+        if (service == null) return
+        synchronized(trackerLock) { tracker.flushIdle(wall) }
+        val ttl = ObserverConfig.sessionTtlMs
+        if (ttl > 0 && mono - runStartMono >= ttl) {
+            synchronized(trackerLock) { tracker.flushAll("RUN_ROLLOVER") }
+            log.i("lifecycle", "run ttl elapsed; rolling run $runId")
+            runId = UUID.randomUUID().toString(); runStartMono = mono; runStartWall = wall
+            log.i("lifecycle", "run_rolled run=$runId")
+        }
+        if (mono - lastHeartbeat >= ObserverConfig.heartbeatIntervalMs) { lastHeartbeat = mono; writeState(false) }
+        if (mono - lastStats >= ObserverConfig.statsIntervalMs) { lastStats = mono; logStats("periodic") }
         val today = LocalDate.now()
-        if (lastSweepDay != today) { lastSweepDay = today; control.execute { sweepNow() } }
+        if (lastSweepDay != today) { lastSweepDay = today; control.execute { sweepNow("daily") } }
     }
 
     private fun process(raw: RawEvent) {
-        if (raw.sourcePackage == app.packageName) return
-        val info = controller.activeInfo()
-        val label = info?.keyboardLabel ?: "unknown"
-        val ime = currentIme()
-        val ev = EventSanitizer.sanitize(raw, label, ime)
+        if (!ObserverConfig.isCaptured(raw.sourcePackage, app.packageName)) { counters.inc("skippedByConfig"); return }
+        val k = ime.current()
+        val ev = EventSanitizer.sanitize(raw, k.label, k.hint, ObserverConfig.maxTextCodePoints)
         counters.recordEvent(ev)
-        val hasText = (ev.text as? SafeText.Clear)?.value?.isNotEmpty() == true
-        if (ev.type != EventTypes.WINDOW_CONTENT || hasText) {
-            gateway.appendDiag(ObservedEventCodec.encode(ev, PASSIVE_TEXT_CAP), ev.timestampMs)
-        }
-        if (info != null && ev.sourcePackage == info.target) {
-            gateway.appendSession(info.id, ObservedEventCodec.encode(ev))
-            sessionIme.getOrPut(info.id) { ConcurrentHashMap.newKeySet() }.add(ime)
-        }
+        lastEventMs = ev.timestampMs
+        sinceStatsEvents++
+        if (ev.type == EventTypes.TEXT_CHANGED) synchronized(trackerLock) { tracker.onEvent(ev) }
     }
 
-    /** AD-9: default IME component, readable without a permission. Stored beside (never merged with) the owner label. */
-    private fun currentIme(): String {
-        val now = SystemClock.elapsedRealtime()
-        if (now - imeCachedAt > 1000) {
-            imeCache = try {
-                AndroidSettings.Secure.getString(app.contentResolver, AndroidSettings.Secure.DEFAULT_INPUT_METHOD) ?: "unknown"
-            } catch (_: Exception) { "unknown" }
-            imeCachedAt = now
-        }
-        return imeCache
-    }
-
-    // ---- sessions end -> report --------------------------------------------------------------------------------
-
-    private fun finishSession(e: SessionState.Ended) {
-        val info = e.info
+    private fun writeSection(s: Section) {
         try {
-            writeReports(info, e.endedWallMs, e.reason.name, interim = false)
-            val rec = Reconstructor().reconstruct(decode(info.id))
-            val kb = "kb.${info.keyboardLabel}"
-            counters.inc("$kb.sessions")
-            counters.inc("$kb.opsEventFields", rec.opsByFields.toLong())
-            counters.inc("$kb.opsSnapshotDiff", rec.opsByDiff.toLong())
-            lifecycle("session_ended ${info.id} reason=${e.reason}")
+            val date = gateway.localDate(s.endMs)
+            gateway.appendSection(date, DailyHtml.section(s))
+            val kb = "kb.${s.keyboard}"
+            counters.inc("sections"); counters.inc("$kb.sections")
+            counters.inc("$kb.opsEventFields", s.opsByFields.toLong()); counters.inc("$kb.opsSnapshotDiff", s.opsByDiff.toLong())
+            log.i("section", "written date=$date pkg=${s.pkg} field=${s.field} kb=${s.keyboard} ime=${s.imeHint} events=${s.eventCount} " +
+                "ops=${s.opsByFields}/${s.opsByDiff}(fields/diff) finalChars=${s.finalText.length} reason=${s.endReason} baselineInferred=${s.baselineInferred}")
         } catch (t: Throwable) {
-            lifecycle("session_report_failed ${info.id} ${t.javaClass.simpleName}")
-        } finally {
-            // AD-7: raw per-keystroke data does not outlive the report.
-            if (!gateway.deleteSession(info.id)) lifecycle("session_raw_delete_failed ${info.id}")
-            sessionIme.remove(info.id)
-            gateway.saveCounters(counters.toJson())
+            counters.inc("reportWriteErrors")
+            log.e("section", "FAILED to write section pkg=${s.pkg} field=${s.field} reason=${s.endReason} (section text lost)", t)
         }
     }
 
-    private fun decode(id: String) = gateway.readSessionLines(id).mapNotNull { ObservedEventCodec.decode(it) }
-
-    private fun writeReports(info: SessionInfo, endedMs: Long, reason: String, interim: Boolean): String {
-        val rec = Reconstructor().reconstruct(decode(info.id))
-        val meta = ReportMeta(
-            sessionId = info.id, target = info.target, keyboardLabel = info.keyboardLabel,
-            imeHints = sessionIme[info.id]?.toSet() ?: emptySet(), startedWallMs = info.startedWallMs, endedWallMs = endedMs,
-            endReason = reason, interim = interim, droppedEvents = queue.dropped,
-        )
-        val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(endedMs))
-        val base = "${stamp}_${info.target}_${info.id.take(8)}" + if (interim) "_interim" else ""
-        gateway.writeReport(base, "html", HtmlReport.session(meta, rec))
-        gateway.writeReport(base, "txt", TxtReport.session(meta, rec))
-        return base
+    private fun logStats(why: String) {
+        val snap = counters.snapshot()
+        val topPkgs = snap.filterKeys { it.startsWith("pkg.") }.entries.sortedByDescending { it.value }.take(15).joinToString(" ") { "${it.key}=${it.value}" }
+        val rest = snap.filterKeys { !it.startsWith("pkg.") }.entries.joinToString(" ") { "${it.key}=${it.value}" }
+        val (open, withheld) = synchronized(trackerLock) { tracker.openCount to tracker.withheldEvents }
+        log.i("stats", "$why run=$runId openSections=$open withheldTextEvents=$withheld queue=${queue.size()} logFailures=${log.failures.get()} | $rest | topPkgs: $topPkgs")
+        sinceStatsEvents = 0
     }
 
-    private fun sweepNow(): StorageGateway.SweepResult {
-        val r = gateway.sweep(settings.retentionDays, LocalDate.now(), controller.activeInfo()?.id)
-        if (r.deleted > 0 || r.failed > 0) lifecycle("retention_sweep deleted=${r.deleted} failed=${r.failed}")
-        return r
+    private fun sweepNow(why: String) {
+        try {
+            val r = gateway.sweep(ObserverConfig.retentionDays, LocalDate.now())
+            log.i("retention", "sweep($why) retentionDays=${ObserverConfig.retentionDays} deleted=${r.deleted} failed=${r.failed}")
+            if (r.failed > 0) log.w("retention", "${r.failed} expired files could not be deleted")
+        } catch (t: Throwable) {
+            log.e("retention", "sweep($why) failed", t)
+        }
     }
 
     companion object {
-        const val PASSIVE_TEXT_CAP = 2000
-
-        fun isServiceEnabled(context: Context): Boolean {
-            val cr = context.contentResolver
-            if (AndroidSettings.Secure.getInt(cr, AndroidSettings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) return false
-            val list = AndroidSettings.Secure.getString(cr, AndroidSettings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-            val mine = ComponentName(context, ObserverService::class.java)
-            return list.split(':').any { ComponentName.unflattenFromString(it) == mine }
-        }
+        const val STATE_FILE = "state.json"
     }
 }

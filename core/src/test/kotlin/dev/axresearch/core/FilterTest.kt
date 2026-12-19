@@ -4,7 +4,6 @@ import dev.axresearch.core.filter.EventSanitizer
 import dev.axresearch.core.model.EventTypes
 import dev.axresearch.core.model.SafeText
 import dev.axresearch.core.model.WithholdReason
-import dev.axresearch.core.store.ObservedEventCodec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -17,9 +16,8 @@ class FilterTest {
     @Test fun `password flag is withheld and has no text`() {
         val e = run(raw("hunter2", signals(isPassword = true)))
         assertEquals(SafeText.Withheld(WithholdReason.PASSWORD), e.text)
-        val line = ObservedEventCodec.encode(e)
-        assertFalse(line.contains("hunter2"))
-        assertFalse(line.contains("\"tx\""))
+        assertFalse(e.toString().contains("hunter2"))
+        assertEquals(null, e.text.clearOrNull())
     }
 
     @Test fun `password input types are withheld`() {
@@ -59,7 +57,6 @@ class FilterTest {
     @Test fun `labeled native field is clear and keeps unicode`() {
         val e = run(raw("සිංහල 👍🏽"))
         assertEquals("සිංහල 👍🏽", (e.text as SafeText.Clear).value)
-        assertTrue(ObservedEventCodec.encode(e).contains("සිංහල"))
     }
 
     @Test fun `non text events from nodeless windows stay clear`() {

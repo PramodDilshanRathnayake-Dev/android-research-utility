@@ -110,7 +110,7 @@ object SensitiveFieldFilter {
 object EventSanitizer {
     const val HARD_CAP_CODE_POINTS = 20_000
 
-    fun sanitize(raw: RawEvent, keyboardLabel: String, imeHint: String): ObservedEvent {
+    fun sanitize(raw: RawEvent, keyboardLabel: String, imeHint: String, maxCodePoints: Int = HARD_CAP_CODE_POINTS): ObservedEvent {
         val reason = SensitiveFieldFilter.classify(raw)
         val text: SafeText
         val before: SafeText
@@ -118,8 +118,8 @@ object EventSanitizer {
             text = SafeText.Withheld(reason)
             before = SafeText.Withheld(reason)
         } else {
-            text = SafeText.Clear(cap(raw.text?.toString().orEmpty()))
-            before = SafeText.Clear(cap(raw.beforeText?.toString().orEmpty()))
+            text = SafeText.Clear(cap(raw.text?.toString().orEmpty(), maxCodePoints))
+            before = SafeText.Clear(cap(raw.beforeText?.toString().orEmpty(), maxCodePoints))
         }
         return ObservedEvent(
             timestampMs = raw.timestampMs,

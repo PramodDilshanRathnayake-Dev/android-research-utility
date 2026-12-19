@@ -60,13 +60,41 @@ class Reconstructor {
         return Reconstruction(states.values.map { it.result() }, withheld, textEvents)
     }
 
-    private class Edit(val cpIndex: Int, val removed: String, val inserted: String)
+}
 
-    private class NodeState(val key: String, val pkg: String) {
+internal class Edit(val cpIndex: Int, val removed: String, val inserted: String)
+
+/** Per-field edit state. [seed] (text already in the field when a section starts) is kept as retained baseline. */
+internal class NodeState(val key: String, val pkg: String, seed: String? = null) {
         val cells = ArrayList<Cell>()
         val ops = ArrayList<EditOp>()
         var initialized = false
         var baselineInferred = false
+
+        init {
+            if (seed != null) {
+                initialized = true
+                baselineInferred = seed.isNotEmpty()
+                seed.codePoints().forEach { cells.add(Cell(String(Character.toChars(it)), false)) }
+            }
+        }
+
+        fun opsByFields() = ops.count { it.provenance == Provenance.EVENT_FIELDS }
+        fun opsByDiff() = ops.count { it.provenance == Provenance.SNAPSHOT_DIFF }
+
+        /**
+         * FR-25: true when one event clears >=2 code points, or replaces the whole text with content the event's own
+         * fields do not explain (e.g. a spreadsheet editor committed a cell and was reused). Never a deletion.
+         */
+        fun isCommit(prev: String, newText: String, e: ObservedEvent): Boolean {
+            val prevCp = prev.codePointCount(0, prev.length)
+            if (prevCp < 2) return false
+            if (newText.isEmpty()) return true
+            val d = diffEdit(prev, newText)
+            val whole = d.cpIndex == 0 && d.removed.codePointCount(0, d.removed.length) == prevCp &&
+                d.inserted.codePointCount(0, d.inserted.length) == newText.codePointCount(0, newText.length)
+            return whole && fieldsEdit(prev, newText, e) == null
+        }
 
         fun visible(): String = StringBuilder().also { sb -> cells.forEach { if (!it.deleted) sb.append(it.text) } }.toString()
 
@@ -166,5 +194,105 @@ class Reconstructor {
             val newCells = edit.inserted.codePoints().toArray().map { Cell(String(Character.toChars(it)), false) }
             cells.addAll(insertAt, newCells)
         }
+    }
+
+/** One closed editing episode: one field, one keyboard, one app (the unit of the daily HTML report). */
+data class Section(
+    val pkg: String,
+    val field: String,
+    val keyboard: String,
+    val imeHint: String,
+    val startMs: Long,
+    val endMs: Long,
+    val eventCount: Int,
+    val cells: List<Cell>,
+    val finalText: String,
+    val opsByFields: Int,
+    val opsByDiff: Int,
+    val endReason: String,
+    val baselineInferred: Boolean,
+)
+
+/**
+ * AD-5: live reconstruction. One open section per field node; a section closes on idle, keyboard change, field
+ * commit/reset (FR-25), withheld field, or [flushAll]. Sections without edits are discarded.
+ */
+class SectionTracker(
+    private val idleMs: Long,
+    private val onClose: (Section) -> Unit,
+    private val trace: (String) -> Unit = {},
+) {
+    private class Open(val e: ObservedEvent, val state: NodeState) {
+        var lastMs = e.timestampMs
+        var count = 0
+    }
+
+    private val open = LinkedHashMap<String, Open>()
+    private val lastText = HashMap<String, String>()
+    var textEvents = 0L
+        private set
+    var withheldEvents = 0L
+        private set
+    var sectionsClosed = 0L
+        private set
+    val openCount: Int get() = open.size
+
+    fun onEvent(e: ObservedEvent) {
+        if (e.type != EventTypes.TEXT_CHANGED) return
+        val key = e.nodeKey
+        val text = (e.text as? SafeText.Clear)?.value
+        if (text == null) {
+            withheldEvents++
+            open[key]?.let { close(it, "WITHHELD_FIELD") }
+            lastText.remove(key)
+            return
+        }
+        textEvents++
+        var o = open[key]
+        if (o != null && o.e.keyboardLabel != e.keyboardLabel) { close(o, "KEYBOARD_CHANGED"); o = null }
+        if (o != null) {
+            val prev = o.state.visible()
+            if (prev != text && o.state.isCommit(prev, text, e)) {
+                close(o, "FIELD_RESET")
+                lastText[key] = text
+                if (text.isNotEmpty()) {
+                    val n = Open(e, NodeState(key, e.sourcePackage, text))
+                    n.count = 1
+                    open[key] = n
+                }
+                return
+            }
+        }
+        if (o == null) {
+            o = Open(e, NodeState(key, e.sourcePackage, lastText[key]))
+            open[key] = o
+        }
+        o.state.apply(e, text)
+        o.count++
+        o.lastMs = e.timestampMs
+        lastText[key] = o.state.visible()
+    }
+
+    fun flushIdle(nowMs: Long) {
+        open.values.filter { nowMs - it.lastMs >= idleMs }.forEach { close(it, "IDLE") }
+    }
+
+    fun flushAll(reason: String) {
+        open.values.toList().forEach { close(it, reason) }
+    }
+
+    private fun close(o: Open, reason: String) {
+        open.remove(o.e.nodeKey)
+        val st = o.state
+        lastText[o.e.nodeKey] = st.visible()
+        if (st.ops.isEmpty()) { trace("section_discarded field=${o.e.nodeKey.substringAfter('|')} reason=$reason (no edits)"); return }
+        sectionsClosed++
+        onClose(
+            Section(
+                pkg = o.e.sourcePackage, field = o.e.nodeKey.substringAfter('|'), keyboard = o.e.keyboardLabel, imeHint = o.e.imeHint,
+                startMs = o.e.timestampMs, endMs = o.lastMs, eventCount = o.count, cells = st.cells.toList(), finalText = st.visible(),
+                opsByFields = st.opsByFields(), opsByDiff = st.opsByDiff(), endReason = reason, baselineInferred = st.baselineInferred,
+            ),
+        )
     }
 }

@@ -1,106 +1,125 @@
-# Device test checklist — AX Research on Galaxy J6+
+# com.ax.research — build and device test guide (headless service, revision 2)
 
-APK: `app/build/outputs/apk/debug/app-debug.apk` (debug build, debuggable, so `run-as` works for verification).
-Rebuild: `gradle :app:assembleDebug` (JDK 17+; this Mac uses Temurin 26) or Android Studio → Build.
+`com.ax.research` has **no UI and no launcher icon**. It is an Accessibility service that writes:
 
-## 0. Record the device (answers the open API-level question)
+| Path (device) | Content |
+| --- | --- |
+| `/Android/data/com.ax.research/log-reports/log-report-<date>.html` | daily report, appended all day |
+| `/Android/data/com.ax.research/logs/debug-<date>.log` | daily debug / trace log (never contains typed text) |
+| `/Android/data/com.ax.research/meta-data/state.json` | run id + heartbeat + clean-stop marker |
+
+(Full path on the phone: `/sdcard/Android/data/com.ax.research/…`. On Android 10 (J6+) it is visible in the file manager; Android 11+ hides `Android/data`.)
+
+## 1. Fresh build from source
+
+Prerequisites: JDK 17+ (this Mac uses Temurin 26: `export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-26.jdk/Contents/Home`), Android SDK with platform 34 (`local.properties` → `sdk.dir=…`), Gradle wrapper (`./gradlew`) or system `gradle`.
+
+### 1.1 Configure (optional)
+All settings are build-time values in `config/ax-research.env` (every key, default and comment is in that file). To change values only on this Mac, put overrides in `config/ax-research.local.env` (git-ignored), e.g.:
+
+```
+AX_DEBUG_LEVEL=INFO
+AX_SECTION_IDLE_MS=15000
+```
+A change needs a rebuild. Unknown keys or invalid numbers fail the build.
+
+### 1.2 Clean build — debug
+```bash
+./gradlew clean :core:test :app:assembleDebug
+```
+Output: `app/build/outputs/apk/debug/app-debug.apk` (debuggable: `adb shell run-as com.ax.research …` works).
+
+### 1.3 Clean build — release ("normal" mode)
+```bash
+./gradlew clean :core:test :app:assembleRelease
+```
+Output: `app/build/outputs/apk/release/app-release.apk` (not debuggable; signed with the local debug keystore so it sideloads without a release key).
+
+Android Studio: *Build ▸ Select Build Variant* → `debug` or `release` → *Build ▸ Build APK(s)*. Use `gradle` instead of `./gradlew` if the wrapper is not executable.
+
+Both variants have the same application id, so switch with `adb install -r` (same signing key). If Android refuses (signature mismatch from an older install) run `adb uninstall com.ax.research` first — this deletes the app's files.
+
+## 2. Install, start, stop
 
 ```bash
 adb devices
-adb shell getprop ro.build.version.release
-adb shell getprop ro.build.version.sdk
-adb shell getprop ro.build.fingerprint
-adb shell settings get secure default_input_method
+adb shell getprop ro.build.version.sdk          # expect 29 on the J6+
+adb install -r app/build/outputs/apk/debug/app-debug.apk      # or .../release/app-release.apk
 ```
+The old revision-1 app (`dev.axresearch.app`) is a different package; uninstall it (`adb uninstall dev.axresearch.app`) so only one service is observing.
 
-Expect Android 8.1–10 (API 27–29). If SDK < 27 the app will not install.
-
-## 1. Install and enable
-
+**Start** = install + enable the service. Either way:
+- Manually: Settings → Accessibility → Installed services → **com.ax.research** → On → accept the warning. (This is also how you turn it off: **Stop** = switch it Off.)
+- Or by adb (replaces the list of enabled services — append if you use others):
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell settings put secure enabled_accessibility_services com.ax.research/dev.axresearch.app.adapter.service.ObserverService
+adb shell settings put secure accessibility_enabled 1
 ```
+Stop by adb: `adb shell settings put secure enabled_accessibility_services ""`.
 
-1. Open **AX Research**. Dashboard shows `Service enabled: NO`.
-2. Tap *Open Android Accessibility Settings* → Installed services → **AX Research Observer** → On → accept the system warning.
-3. Dashboard: `enabled YES`, `connected YES`.
-4. Battery (Samsung): Settings → Apps → AX Research → Battery → **Unrestricted**; Device care → Battery → Background usage limits → remove AX Research from sleeping/deep-sleeping apps. Dashboard line `Battery: unrestricted`.
+Battery (Samsung): keep **Settings → Apps → com.ax.research → Battery → Unrestricted** (and not in "sleeping/deep sleeping apps"). Change it manually at any time.
 
-## 2. Passive diagnostics (FR-6, FR-7, FR-17)
+No icon appears on the home screen; confirm with `adb shell pm list packages com.ax.research` and the Accessibility entry.
 
-- Use the phone normally for a minute (switch apps, type somewhere).
-- Diagnostics screen: counts by type/package grow; recent records show text for ordinary fields.
-- Filter by package and by type work.
+## 3. Reading the output
 
-## 3. Capture session per keyboard (FR-4, FR-11, FR-12, FR-15, FR-16)
-
-Pick any non-sensitive app with a plain text field (Samsung Notes, Keep, Messages draft). For **each** keyboard (Samsung Keyboard, Gboard, Helakuru) — switch it in Settings → General management → Keyboard list and default.
-
-1. Session screen: target = the notes app, keyboard label = the keyboard you are about to use, TTL 5 min → **START**.
-2. Open the notes app and type exactly:
-   1. `Hello world` (Latin)
-   2. delete `world` with backspace, type `there`
-   3. press Enter, type a second line
-   4. Sinhala: `සිංහල අකුරු` (and a conjunct such as `ක්‍ෂ`/`ශ්‍රී`)
-   5. an emoji `👍🏽` and `😀`
-   6. paste a copied sentence
-   7. type a misspelling and accept an autocorrect / prediction
-3. Return to AX Research → **STOP NOW**.
-4. Log Archive Viewer → today → open the new `.html` report (View) and `.txt`.
-
-Check per keyboard and note the result in the table at the end:
-
-- [ ] Final text equals what is in the field.
-- [ ] Deleted characters red, retained green; the original sequence reads in typing order.
-- [ ] Sinhala vowel signs / conjuncts and the emoji are not split or garbled.
-- [ ] Enter shows as NEWLINE; paste shows as BLOCK_INSERT.
-- [ ] Source column: how many ops are `EVENT_FIELDS` vs `SNAPSHOT_DIFF` (this is the research answer).
-- [ ] Keyboard Compatibility Summary shows this keyboard; IME hint equals the keyboard you used (verifies AD-9).
-
-Also test: **TTL expiry** (5 min session left idle → report appears, status `EXPIRED`); **Generate report now** during a session; **STOP ALL** on the Dashboard (service switches off, must be re-enabled in Settings).
-
-## 4. Password and sensitive-field protection (FR-8..FR-10, SM-2) — mandatory
-
-Use throw-away values only, with a unique marker, e.g. `ZQ7secretMARK`.
-
-1. Native: open any app's login/password field (or Settings → Wi-Fi → add network password) and type `ZQ7secretMARK`.
-2. WebView: open a page with a password field inside an in-app WebView (e.g. an app's login page); also try a plain Chrome login form.
-3. Also type a fake card number `4111 1111 1111 1111` and a 6-digit code `123456` in numeric fields.
-4. Verify nothing leaked (the app is debuggable, so this works without root):
-
+On the phone: file manager → Internal storage → `Android/data/com.ax.research/log-reports/` → open `log-report-<today>.html` in a browser.
+From the Mac:
 ```bash
-adb shell run-as dev.axresearch.app ls files/diagnostics files/sessions files/reports
-adb exec-out run-as dev.axresearch.app sh -c 'cat files/diagnostics/*.jsonl files/reports/* files/lifecycle.jsonl' | grep -c -E "ZQ7secretMARK|4111 1111|123456"
+adb shell ls -l /sdcard/Android/data/com.ax.research/log-reports /sdcard/Android/data/com.ax.research/logs /sdcard/Android/data/com.ax.research/meta-data
+adb pull /sdcard/Android/data/com.ax.research ./device-out
 ```
+Section layout in the HTML (one block per field and keyboard): header row `app · field · keyboard · start · end · event count`, then **Typing text** (retained green, deleted red/struck) and **Final Text**. A section is written after `AX_SECTION_IDLE_MS` (default 30 s) without edits, or when you switch keyboard/field, or when the service stops — so wait ~30 s before looking.
 
-Expected: `0`. Records for those fields show `"cl":"password"` / `"auth_hint"` / `"payment_pattern"` / `"numeric_code"` / `"ambiguous"` and no `"tx"` key. Write down any WebView field that was **not** classified as withheld — that is a documented metadata gap, not a pass.
+## 4. Test checklist
 
-## 5. Archive, retention, export (FR-18..FR-20)
+### 4.1 Service up
+- [ ] Accessibility lists **com.ax.research**, status On; no home-screen icon, no notification.
+- [ ] `debug-<today>.log` has `process start`, `config`, `storage root=/storage/emulated/0/Android/data/com.ax.research fallbackToInternal=false`, `service_connected run=…`.
+- [ ] `meta-data/state.json` exists and `lastHeartbeat` advances every ~60 s.
 
-- Log Archive Viewer: today's diagnostics and reports are listed with timestamped names.
-- *Export TXT / HTML / raw JSONL*: Android file picker opens; the saved file opens correctly on a computer with Sinhala/emoji intact (UTF-8).
-- Privacy screen: set retention (default 365 days = 12 months); *Run retention sweep now*; *Securely delete ALL data* wipes archives and counters.
-- Simulate expiry quickly (optional): `adb shell date` is not needed — files named with a date older than the retention window are removed by the sweep.
+### 4.2 Reconstruction per keyboard (Samsung done in rev. 1; repeat for Gboard and Helakuru when installed)
+In any installed app (Notes, Messages, Chrome form…): type `Hello world`; delete `world`, type `there`; Enter; second line; Sinhala `සිංහල අකුරු` incl. `ක්‍ෂ`/`ශ්‍රී`; `👍🏽` and `😀`; paste a sentence; accept an autocorrect. Wait ~30 s, then check:
+- [ ] The section shows the **keyboard name actually used** (e.g. Samsung Keyboard / Gboard / Helakuru) and the right app package.
+- [ ] Final Text equals the field; deleted red, retained green in typing order.
+- [ ] Sinhala and emoji intact; Enter = line break; paste appears.
+- [ ] Debug log `section written … ops=<fields>/<diff>` lines give the EVENT_FIELDS vs SNAPSHOT_DIFF split (rev. 1 Samsung: 47/2).
 
-## 6. Lifecycle
+### 4.3 Google Sheets regression (FR-25)
+In Google Sheets type several words in a cell, press Enter (cell commits), type in the next cell.
+- [ ] Earlier words stay **green**; Enter is **not** recorded as deletion; the next cell starts a new section (`reason=FIELD_RESET` in the debug log).
 
-- Reboot the phone: the service may need re-enabling; Dashboard must show the true state, no notification is shown.
-- Leave the service on for an hour with the screen locked; Service Status → lifecycle log shows no unexpected `service_unbound`.
+### 4.4 Password and sensitive fields (mandatory, SM-2)
+Throw-away values only. Type `ZQ7secretMARK` in a native password field (e.g. Settings → Wi-Fi → add network) and a WebView/Chrome login password; type `4111 1111 1111 1111` and `123456` in numeric fields.
+```bash
+adb pull /sdcard/Android/data/com.ax.research ./device-out
+grep -rc -E "ZQ7secretMARK|4111 1111|123456" ./device-out | grep -v ":0"
+```
+- [ ] No output (zero hits). Debug-log `STATS` shows `withheld.password` / `withheld.ambiguous` … counters. Record any WebView field that was *not* withheld as a metadata gap.
 
-## 7. Results
+### 4.5 Always-on lifecycle (rev. 2 requirement)
+- [ ] Lock the screen for 10+ min, type after unlocking: still captured; no `service_unbound` in the log meanwhile.
+- [ ] Reboot the phone **without** touching Settings: service is On again after boot; the log shows `device reboot detected … service re-bound automatically` and `previous run … ended uncleanly … cause=device reboot`.
+- [ ] Switch the service Off in Settings: log shows `service_unbound …`, `stop` STATS line, state.json `"cleanStop":true`; open sections were flushed into the report.
 
-| Keyboard | Final text OK | Sinhala OK | Emoji OK | Ops EVENT_FIELDS / SNAPSHOT_DIFF | IME hint matches | Notes |
+### 4.6 Files and retention
+- [ ] Only the three folders above exist under `Android/data/com.ax.research`; nothing new in the root of `/sdcard`.
+- [ ] After midnight a new `log-report-<new date>.html` / `debug-<new date>.log` starts; the previous day's files stay.
+- [ ] Retention (default 365 days): temporarily build with `AX_RETENTION_DAYS=1` in the local env, create a dummy `log-report-2020-01-01.html` with `adb shell`, restart the service → debug log `retention sweep … deleted=1`.
+- [ ] Delete all data = delete the files in those folders by hand.
+
+## 5. Results
+
+| Keyboard | Section keyboard name OK | Final text OK | Sinhala OK | Emoji OK | Ops fields/diff | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | Samsung Keyboard | | | | | | |
 | Gboard | | | | | | |
 | Helakuru | | | | | | |
 
-Password/WebView result: native ☐ withheld  WebView ☐ withheld ☐ gap (describe): ____
+Sheets (FR-25): ☐ pass ☐ fail. Password/WebView: native ☐ withheld, WebView ☐ withheld ☐ gap: ____. Lock/reboot: ☐ pass ☐ fail.
 
-## Known platform limits to keep in mind
-
-- The service sees the **source app**, not the IME; keyboard identity = your label + the system default-IME hint.
-- Keyboards differ in which text/composition events they emit and in `fromIndex/addedCount/removedCount` accuracy.
-- WebView password/sensitive metadata can be incomplete; such fields are withheld conservatively (ambiguous), which can hide legitimate WebView text too.
-- An accessibility service is user-enabled and can be turned off by Android (battery, updates, reboot); it is not an invisible daemon.
+## Known platform limits
+- The service sees the **source app**, not the IME; the keyboard shown is the system default IME at event time.
+- Keyboards differ in which events/fields they emit; WebView password metadata can be incomplete (withheld conservatively).
+- An accessibility service is user-enabled and can be turned off by Android (updates, battery, force stop); after a **force stop** it must be re-enabled by the user.
 - Secure deletion is best effort on flash storage.

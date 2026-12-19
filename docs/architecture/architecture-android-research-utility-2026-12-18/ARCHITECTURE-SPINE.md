@@ -3,169 +3,144 @@ name: 'Android Accessibility Research Utility'
 type: architecture-spine
 purpose: build-substrate
 altitude: initiative
-paradigm: 'Hexagonal (ports & adapters) with a one-way, filter-first event pipeline'
-scope: 'Whole v1 system: one Android app (AccessibilityService + 7-screen control UI) on a single Samsung Galaxy J6+'
+paradigm: 'Hexagonal (ports & adapters) with a one-way, filter-first event pipeline; headless service'
+scope: 'Whole system: one UI-less Android AccessibilityService app (com.ax.research) on a single Samsung Galaxy J6+'
 status: final
 created: '2026-12-18'
-updated: '2026-12-18'
-binds: [FR-1..FR-20, NFR-sensitive-filter]
+updated: '2026-12-19'
+revision: 2
+binds: [FR-1..FR-25, NFR-sensitive-filter]
 sources: ['docs/prds/prd-android-research-utility-2026-12-18/prd.md']
 companions: []
 ---
 
-# Architecture Spine — Android Accessibility Research Utility
+# Architecture Spine — Android Accessibility Research Utility (rev. 2, headless)
 
 ## Design Paradigm
 
-**Hexagonal core with a pipes-and-filters ingress.** Every accessibility event flows one way: `Service adapter → Sensitive Field Filter → Router → (Passive logger | Session recorder) → Storage port`. Nothing downstream of the filter can see unfiltered text.
+**Hexagonal core with a pipes-and-filters ingress.** Every accessibility event flows one way: `Service adapter → Sensitive Field Filter → Router → SectionTracker → Report writer`. Nothing downstream of the filter can see unfiltered text. There is no UI layer.
 
-| Layer | Gradle module / package | May depend on |
+| Layer | Module / package | May depend on |
 | --- | --- | --- |
-| Domain (pure Kotlin/JVM: models, filter rules, reconstruction, report rendering, session state machine) | `:core` | stdlib only |
-| Adapters (Android: AccessibilityService, file storage, SAF, Settings.Secure) | `:app` `…/adapter` | `:core` |
-| UI (7 screens, plain Views) | `:app` `…/ui` | `:core`, `ObserverRuntime` |
+| Domain (pure Kotlin/JVM: models, filter, section tracking/reconstruction, HTML rendering, config model) | `:core` | stdlib only |
+| Adapters (AccessibilityService, external-storage writers, IME resolver) | `:app` `…/adapter` | `:core` |
+| Runtime (wiring, worker thread, timers) | `:app` `…/runtime` | `:core`, adapters |
 
 ```mermaid
 graph LR
-  UI[ui] --> RT[ObserverRuntime]
-  SVC[adapter.service] --> RT
+  SVC[adapter.service] --> RT[ObserverRuntime]
   RT --> CORE[":core domain"]
-  STORE[adapter.storage] --> CORE
-  SVC --> CORE
-  RT --> STORE
+  FILES[adapter.storage] --> CORE
+  RT --> FILES
+  CFG[BuildConfig from config/ax-research.env] --> RT
 ```
 
 ## Invariants & Rules
 
-### AD-1 — Filter-first, type-enforced
-- **Binds:** FR-6, FR-8, FR-9, FR-10, FR-12, FR-15, FR-16
-- **Prevents:** any path that persists text without classification (the PRD's top NFR).
-- **Rule:** Raw `CharSequence` from an `AccessibilityEvent`/`AccessibilityNodeInfo` never leaves `adapter.service`. It is converted at the boundary into `SafeText` (`Clear(text)` | `Withheld(reason)`). Every storage port, reconstruction input and report renderer accepts only `SafeText`/`ObservedEvent`, never `String` text. Withheld text has no text field to leak.
+### AD-1 — Filter-first, type-enforced  *(unchanged)*
+- **Binds:** FR-6, FR-8, FR-9, FR-10, FR-12, FR-15
+- **Rule:** Raw `CharSequence` never leaves `adapter.service`; it becomes `SafeText` (`Clear` | `Withheld`) at the boundary. Reconstruction and rendering accept only `SafeText`/`ObservedEvent`.
 
-### AD-2 — Filter is fail-closed and has no off switch
-- **Binds:** FR-8, FR-9, FR-10, Privacy screen
-- **Prevents:** a config flag, exception path or unknown field class that persists text.
-- **Rule:** Classification returns `Clear` only when positively non-sensitive (not `isPassword`, not auth/payment/OTP hints from `inputType`, hint text, label, viewId, or autofill hints, not an unclassifiable WebView node). Unknown, ambiguous, or any filter exception → `Withheld`. No setting, build flag or UI control disables or loosens the filter; Privacy screen is read-only status. Filter rules live in `:core` and are covered by golden tests.
+### AD-2 — Filter is fail-closed and has no off switch  *(unchanged)*
+- **Binds:** FR-8, FR-9, FR-10
+- **Rule:** `Clear` only when positively non-sensitive; unknown/ambiguous/exception → `Withheld`. No env key, build flag or setting loosens it. Filter rules live in `:core` with golden tests.
 
-### AD-3 — Single ingress, snapshot-then-queue
-- **Binds:** FR-1, FR-3, FR-6, NFR-perf
-- **Prevents:** main-thread jank, node-recycling bugs, unbounded memory, lost-event ambiguity.
-- **Rule:** `onAccessibilityEvent` only reads what it needs from the event/node (synchronously, recycling nodes on API < 33), builds an immutable snapshot, and offers it to one bounded queue; a single worker thread does filtering and everything after. Queue-full drops the event and increments a persisted `droppedEvents` counter. No other code touches `AccessibilityNodeInfo`.
+### AD-3 — Single ingress, snapshot-then-queue  *(unchanged)*
+- **Binds:** FR-1, FR-3, FR-6
+- **Rule:** `onAccessibilityEvent` snapshots and offers to one bounded queue (`AX_QUEUE_CAPACITY`); one worker thread does everything after. Queue-full → drop and count; drops are logged in STATS.
 
-### AD-4 — One owner of session state
-- **Binds:** FR-2, FR-11, FR-13, FR-14
-- **Prevents:** two components disagreeing on whether a session is active.
-- **Rule:** `SessionController` (in `:core`, driven by an injected `MonotonicClock`) is the only writer of session state: `Idle → Active(target, ttl, keyboardLabel) → Ended(Stopped | Expired)`. At most one session. TTL uses the monotonic clock, never wall time. The Router asks the controller per event; the UI only issues start/stop commands and observes state.
+### AD-4 — One run, one owner
+- **Binds:** FR-2, FR-11, FR-13
+- **Prevents:** two components disagreeing on what "the session" is.
+- **Rule:** The *run* is implicit: it starts at `onServiceConnected` and ends at unbind/disable (or when `AX_SESSION_TTL_MS` > 0 elapses, which rolls to a new run id and flushes sections). `ObserverRuntime` is the only owner of run state. No start/stop/target/label commands exist. Run ids are UUIDv4; TTL uses the monotonic clock.
 
-### AD-5 — Evidence-first reconstruction
-- **Binds:** FR-12, FR-5, SM-1
-- **Prevents:** a reconstruction that silently invents edits, hiding whether events were sufficient (the research question).
-- **Rule:** The recorder stores per-event evidence (`fromIndex`, `addedCount`, `removedCount`, `beforeText` presence, full node text snapshot as `SafeText`, selection, composition hint) in the session raw log. The reconstructor derives `EditOp(Insert|Delete|Replace|Paste|Newline, index, text, ts, provenance)` where `provenance` is `EventFields` or `SnapshotDiff`; fields are preferred, diff is fallback, and the report shows which was used. Text is indexed and diffed in Unicode code points; display grouping is by grapheme cluster (`java.text.BreakIterator`) so Sinhala sequences and emoji are never split. Nodes are keyed by `(package, viewIdResourceName ?: windowId+className+position)`.
+### AD-5 — Evidence-first reconstruction, field-scoped sections
+- **Binds:** FR-12, FR-5, FR-25, SM-1
+- **Rule:** `SectionTracker` keeps one open section per `(package, field node)`. A section closes when the field is idle (`AX_SECTION_IDLE_MS`), the keyboard changes, the field is *committed/reset*, or the service stops; a section is filed under the local date of its end time. Within a section, event fields (`fromIndex/addedCount/removedCount`) are preferred and a code-point snapshot diff is the fallback; provenance is counted. **Commit/reset rule (FR-25):** a single event that clears ≥2 code points, or replaces the whole text with content not explained by the event's own fields, closes the section with its text retained and starts a new one seeded from the new text; it is never recorded as deletion. Sections with no operations are discarded. Text is indexed in code points; grouping is by code-point runs of equal status so combining marks are not split.
 
-### AD-6 — Append-only files, one writer
-- **Binds:** FR-6, FR-13, FR-18, FR-19, FR-20
-- **Prevents:** concurrent writers corrupting stores; a database dependency.
-- **Rule:** All persistence is UTF-8 JSONL (one record per line) in app-private storage via one `StorageGateway` (single writer thread). Layout: `diagnostics/YYYY-MM-DD.jsonl`, `sessions/<id>.raw.jsonl`, `reports/<id>.html|.txt`. Day rollover happens on write using the device's local date. Retention (default 12 months) is swept on service connect and on first write of a new day. Secure delete = overwrite with zeros, `fsync`, delete; documented as best-effort on flash storage. No Room/SQLite.
+### AD-6 — Files: one HTML per day, one log per day, one writer
+- **Binds:** FR-15, FR-18, FR-19, FR-23, FR-24
+- **Prevents:** scattered stores, files at the device root, corrupted appends.
+- **Rule:** `StorageGateway` is the only writer (synchronized). Root = `getExternalFilesDir(null).parentFile` (= `/Android/data/com.ax.research`), falling back to `filesDir` (logged); never any shared/root path. Layout: `log-reports/log-report-<date>.html`, `logs/debug-<date>.log`, `meta-data/*.json` (small, no text). The daily HTML (`core/report/ReportFile`) is created with header and a constant footer; each new section is appended by truncating the footer, writing rows and re-writing the footer, so the file is always valid HTML. Dates use the device's local date; day rollover happens on write. Retention (`AX_RETENTION_DAYS`, default 365) deletes dated files in `log-reports` and `logs`, at service start and once per day. No JSONL stores, no Room/SQLite, no TXT/JSON report formats.
 
-### AD-7 — Session raw data is short-lived; reports are the product
-- **Binds:** FR-13, FR-15, FR-16
-- **Prevents:** per-keystroke session data lingering on disk.
-- **Rule:** On session end (stop or expiry) the report is generated from the raw log, then the raw log is securely deleted after the configured session-raw retention (default 0 = immediately after report). Reports and archive records may be retained per FR-19.
+### AD-7 — Reports are the only place text is kept
+- **Binds:** FR-6, FR-13, FR-15
+- **Rule:** User text is written only inside the daily HTML report. The debug log, meta-data files and counters contain ids, counts, class names and reasons — never text. Report generation is incremental per section, so there is no raw intermediate log to delete.
 
-### AD-8 — Offline by construction
-- **Binds:** all
-- **Prevents:** accidental data egress.
-- **Rule:** Manifest declares **no `INTERNET` permission**; `android:allowBackup="false"` and `dataExtractionRules` exclude all; only the AccessibilityService and launcher Activity are exported. No networking library, analytics or crash-reporting SDK is added. Export leaves the app only through the Storage Access Framework chosen by the owner.
+### AD-8 — Offline by construction  *(unchanged)*
+- **Rule:** No `INTERNET` permission, `allowBackup=false`, no networking/analytics library, no SAF export. Data leaves the device only by the owner copying files.
 
 ### AD-9 — Keyboard identity is evidence, not assumption
 - **Binds:** FR-4, FR-5
-- **Prevents:** attributing events to the wrong keyboard.
-- **Rule:** Every session/diagnostic record carries `keyboardLabel` (owner-supplied or `unknown`) **and** `imeHint` (current value of `Settings.Secure.DEFAULT_INPUT_METHOD` at event time, readable without permission). The two are stored side by side and never merged; statistics group by label, and flag label/hint mismatches. [ASSUMPTION: verify on device that the hint reflects the active IME for Samsung Keyboard, Gboard and Helakuru; Helakuru's component id is unknown until seen.]
+- **Rule:** There is no owner label. For each event the adapter reads `Settings.Secure.DEFAULT_INPUT_METHOD` (cached ≤1 s), resolves its package's display label via `PackageManager`, and stores `keyboardLabel` (display name, else component id, else `unknown`) and `imeHint` (component id) side by side. Statistics group by label and appear in STATS lines. [ASSUMPTION: the default IME is the active IME; verify with Gboard/Helakuru.]
 
-### AD-10 — Immediate stop means the service stops
-- **Binds:** FR-2, FR-14, FR-1
-- **Prevents:** a "stop" that only hides UI.
-- **Rule:** Immediate stop ends any active session (`Stopped`), sets runtime state `Stopped`, and calls `AccessibilityService.disableSelf()`; the Dashboard then shows the service as disabled and the owner re-enables it in Android Settings. A softer "pause" is not provided in v1. Dashboard status is read from the system's enabled-accessibility-services setting, not a cached flag.
+### AD-10 — Stop means the service is disabled
+- **Binds:** FR-2, FR-1
+- **Rule:** There is no in-app stop. The owner disables the service in Android Settings (or uninstalls). On `onUnbind`/`onDestroy` the runtime flushes all open sections, writes final STATS and a clean-stop marker to `meta-data/state.json`, and logs the event. At the next start, a state file without a clean-stop marker is logged as an unclean end (reboot/kill) with the last heartbeat time.
 
-### AD-11 — No out-of-app indicators
-- **Binds:** FR-1, FR-11, UJ-2
-- **Prevents:** scope creep into notifications or `SYSTEM_ALERT_WINDOW`.
-- **Rule:** Service and session status appear only on the app's own screens (Dashboard, Service Status, Session Control). No notification, notification channel, in-app banner, or overlay window is created; the manifest requests no notification or overlay permission. [ADOPTED — owner decision.]
+### AD-11 — No out-of-app indicators and no UI
+- **Binds:** FR-1, FR-21
+- **Rule:** The manifest declares no launcher Activity, no Activity at all, no notification/overlay permission. The only component is `ObserverService` (label `com.ax.research`). Status is Android's own Accessibility Settings.
+
+### AD-12 — Configuration is compiled in
+- **Binds:** FR-22
+- **Prevents:** a hidden runtime settings surface; undocumented knobs.
+- **Rule:** `config/ax-research.env` (committed, every key present with default and comment) plus optional untracked `config/ax-research.local.env` override are read by Gradle (`app/build.gradle.kts`) and emitted as `BuildConfig` constants and the `applicationId`. `ObserverConfig` (in `:app`) is the only reader of `BuildConfig`; `:core` receives values as constructor arguments. Unknown keys fail the build; invalid numbers fail the build. The filter has no key.
+
+### AD-13 — Debug log is the failure trace
+- **Binds:** FR-23
+- **Rule:** `DebugLog` writes `[time] LEVEL tag message` lines to `logs/debug-<date>.log` through the gateway, never throws, and never logs user text. Every lifecycle transition, section open/close/flush (counts and reasons), filter withhold counts, drops, worker exceptions (class + stack), storage fallbacks/failures, sweeps, heartbeat gaps and STATS are logged. A failure to log is counted and ignored so event processing continues.
 
 ## Consistency Conventions
 
 | Concern | Convention |
 | --- | --- |
-| Naming | Packages `…core.model|filter|session|reconstruct|report`, `…adapter.service|storage|notify|saf`, `…ui.<screen>`; classes `*Port` for interfaces owned by `:core`, `*Adapter` for Android implementations |
-| Data & formats | Timestamps: epoch millis UTC (`Long`); TTL/elapsed: monotonic millis; ids: UUIDv4 strings; files UTF-8, `\n` line endings; JSON via `org.json` (platform) to avoid a dependency; unknown values are the literal `"unknown"`, never null/blank for `sourcePackage`/`keyboardLabel` |
-| State & cross-cutting | Immutable models; state exposed as snapshots through `ObserverRuntime` (single in-process object, no DI framework); errors are values (`Result`) inside `:core`, logged to the diagnostics store as `lifecycle` records; no `println`/`Log` of user text, only ids and counts |
-| Testing | `:core` is JVM-unit-tested; **trace replay**: a session raw log is a fixture, and the full pipeline (filter → reconstruct → report) must be reproducible from it without a device |
+| Naming | `…core.model|filter|reconstruct|report|store|config`, `…adapter.service|storage|ime`, `…runtime` |
+| Data & formats | Epoch millis UTC internally; reports/logs show device-local time `yyyy-MM-dd HH:mm:ss.SSS`; UTF-8, `\n`; `sourcePackage`/`keyboardLabel` never blank (`unknown`) |
+| State & errors | Immutable models; errors are logged values; no `Log.*`/`println` of user text |
+| Testing | `:core` JVM unit tests: filter goldens, section tracker (incl. Sinhala, emoji, Sheets commit/reset), HTML renderer, report-file append (`ReportFile`), retention, queue; the env parser is validated by the Gradle build itself (unknown key / invalid number fail the build) |
 
 ## Stack
-
-<!-- SEED -->
 
 | Name | Version |
 | --- | --- |
 | Device / platform | Galaxy J6+ (SM-J610F) verified via adb: Android 10, API 29, fingerprint samsung/j6primeltedd/j6primelte:10/QP1A.190711.020/J610FXXS8CVL1; default IME com.sec.android.inputmethod/.SamsungKeypad |
-| minSdk | 27 (assumes Android 8.1+; raise only if device reports higher) |
-| compileSdk / targetSdk | Latest stable at scaffold time (verify in Android Studio); behavior must be re-checked against API 27–29 runtime |
-| Language / JDK | Kotlin (version bundled with the chosen AGP; verify at scaffold), JDK 17 |
-| Android Gradle Plugin | Latest stable at scaffold; release notes list 9.5.x — [ASSUMPTION: unconfirmed, pin when creating the project] |
-| Libraries | `androidx.appcompat`, `androidx.core` only; no Room, Compose, DI, networking, or JSON library |
+| minSdk / compile/target | 27 / 34 / 34 |
+| Build | Gradle 9.6.1, AGP 9.2.1, Kotlin 2.4.0 (`:core`), JDK 17 target (built with Temurin 26) |
+| Libraries | none required at runtime beyond `androidx.core` (no appcompat: no Activities) |
+| Application id / service | `com.ax.research` (from `AX_SERVICE_ID`); Kotlin namespace stays `dev.axresearch.app` |
+| Build variants | `debug` (debuggable, `.debug` suffix **not** used so the id stays `com.ax.research`) and `release` (minified off, signed with the debug keystore for sideloading) |
 
 ## Structural Seed
 
-```mermaid
-graph TD
-  A[AccessibilityService callback] -->|snapshot| Q[Bounded queue]
-  Q --> W[Worker thread]
-  W --> F[Sensitive Field Filter]
-  F --> R[Router]
-  R -->|no session| P[Passive logger]
-  R -->|target pkg + session Active| S[Session recorder]
-  P --> G[StorageGateway]
-  S --> G
-  S --> X[Reconstructor]
-  X --> H[Report renderer HTML/TXT]
-  H --> G
-  G --> SAF[SAF export]
-```
-
 ```text
 axresearch/
-  core/                      # kotlin-jvm module, no android.*
-    model/                   # ObservedEvent, SafeText, EditOp, KeyboardLabel
-    filter/                  # SensitiveFieldFilter + rules
-    session/                 # SessionController, MonotonicClock port
-    reconstruct/             # Reconstructor, grapheme utils
-    report/                  # HtmlReport, TxtReport
+  config/ax-research.env          # all keys, defaults, comments
+  core/                           # kotlin-jvm, no android.*
+    model/ filter/ reconstruct/ (SectionTracker, NodeState) report/ (DailyHtml) store/ (DropQueue, Counters, Retention) config/
   app/
-    adapter/service/         # ObserverService, EventSnapshotter, ImeHintReader
-    adapter/storage/         # StorageGateway, JsonlStore, SecureDelete, RetentionSweeper
-    adapter/saf/
-    runtime/                 # ObserverRuntime (wiring, StateFlow-like observers)
-    ui/                      # dashboard, service, diagnostics, keyboards, session, archive, privacy
+    adapter/service/              # ObserverService, EventSnapshotter
+    adapter/storage/              # StorageGateway (reports, logs, meta, sweep)
+    adapter/ime/                  # ImeResolver
+    runtime/                      # ObserverRuntime, ObserverConfig, DebugLog
 ```
 
 ## Capability → Architecture Map
 
-| Capability / Area | Lives in | Governed by |
+| Capability | Lives in | Governed by |
 | --- | --- | --- |
-| FR-1–FR-3 service, stop, source package | `adapter/service`, `runtime` | AD-3, AD-10 |
-| FR-4–FR-5 keyboard labeling/stats | `core/model`, `adapter/service/ImeHintReader` | AD-9 |
-| FR-6–FR-7 passive diagnostics | Router → Passive logger → `StorageGateway` | AD-1, AD-3, AD-6 |
-| FR-8–FR-10 sensitive filter | `core/filter` | AD-1, AD-2 |
-| FR-11–FR-14 sessions | `core/session`, `core/reconstruct` | AD-4, AD-5, AD-7 |
-| FR-15–FR-16 reports | `core/report` | AD-1, AD-5 |
-| FR-17 diagnostics screen | `ui/diagnostics` | AD-6 (read via gateway) |
-| FR-18–FR-20 archive/retention/SAF | `adapter/storage`, `adapter/saf` | AD-6, AD-7, AD-8 |
+| FR-1/2/21 headless service, stop | manifest, `adapter/service`, `runtime` | AD-4, AD-10, AD-11 |
+| FR-3 source, FR-6/7 observation | `adapter/service`, runtime router | AD-1, AD-3 |
+| FR-4/5 keyboard | `adapter/ime`, `core/store/Counters` | AD-9 |
+| FR-8–10 filter | `core/filter` | AD-1, AD-2 |
+| FR-11/12/25 capture & reconstruction | `core/reconstruct` | AD-4, AD-5 |
+| FR-15 report | `core/report`, `adapter/storage` | AD-6, AD-7 |
+| FR-18/19/24 storage & retention | `adapter/storage` | AD-6 |
+| FR-22 configuration | `config/`, `app/build.gradle.kts`, `runtime/ObserverConfig` | AD-12 |
+| FR-23 debug log | `runtime/DebugLog` | AD-13 |
 
 ## Deferred
-
-- Samsung battery/"unrestricted" setup guidance and Dashboard warning heuristics — needs on-device observation.
-- Exact `AccessibilityServiceInfo` flags/event-type mask — tune during the thin slice against real events.
-- Whether WebView password detection needs extra heuristics — decided after FR-10 device tests.
-- Session TTL bounds/default and queue size — pick during build; must stay in config constants.
-- Screen layouts and visual design — plain Views, no spec needed.
-- Device-bound enrollment, notifications/overlay indicators, multi-session — out of scope for v1 (PRD §6.2).
+- Verifying reboot re-bind and lock-screen continuity (on-device; revision-2 test).
+- Whether `getExternalFilesDir(null).parentFile` is writable on all Samsung builds (fallback exists and is logged).
+- Android 11+ visibility of `Android/data` (not relevant to the J6+ on Android 10).
+- Gboard/Helakuru IME id values (observed later in reports/debug log).

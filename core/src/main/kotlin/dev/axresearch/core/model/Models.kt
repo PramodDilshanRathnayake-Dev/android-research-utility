@@ -37,14 +37,6 @@ object EventTypes {
     const val OTHER = "OTHER"
 }
 
-object Keyboards {
-    const val UNKNOWN = "unknown"
-    const val SAMSUNG = "samsung-keyboard"
-    const val GBOARD = "gboard"
-    const val HELAKURU = "helakuru"
-    val ALL = listOf(SAMSUNG, GBOARD, HELAKURU, UNKNOWN)
-}
-
 /** Facts the adapter reads from the node/event. Used only for classification, never persisted. */
 class FieldSignals(
     val isPassword: Boolean,

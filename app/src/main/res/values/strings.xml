@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AX Research</string>
-    <string name="service_label">AX Research Observer</string>
-    <string name="service_description">Research utility for the owner\'s dedicated test device. Observes accessibility events and, during a capture session you start, reconstructs text editing for one app you choose. Password, authentication, payment and ambiguous fields are never stored.</string>
+    <!-- service_label comes from AX_SERVICE_ID (see app/build.gradle.kts resValue). -->
+    <string name="service_description">Headless research service for the owner\'s dedicated test device. Observes accessibility text events from all apps and writes a daily HTML log report under Android/data. Password, authentication, payment and ambiguous fields are never stored.</string>
 </resources>
