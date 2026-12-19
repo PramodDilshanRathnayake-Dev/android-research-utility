@@ -74,11 +74,18 @@ On the phone: My Files → Internal storage → `Android/data/com.ax.research/re
 From the Mac:
 ```bash
 adb shell ls -l /sdcard/Android/data/com.ax.research/reports /sdcard/Android/data/com.ax.research/logs /sdcard/Android/data/com.ax.research/metadata
-adb pull /sdcard/Android/data/com.ax.research ./device-out
+```
+
+Pull each sub-folder **into** its own folder under `./device-out`. `adb pull <dir>/. <dest>/` copies the files and merges them into what is already there: same-named files (today's growing report/log) are overwritten, and files that are no longer on the phone (removed in §3.1) are **kept** on the Mac. Do not pull the whole `com.ax.research` folder into `./device-out`.
+```bash
+mkdir -p ./device-out/reports ./device-out/logs ./device-out/metadata
+adb pull /sdcard/Android/data/com.ax.research/reports/. ./device-out/reports/
+adb pull /sdcard/Android/data/com.ax.research/logs/.    ./device-out/logs/
+adb pull /sdcard/Android/data/com.ax.research/metadata/. ./device-out/metadata/
 ```
 
 ### 3.1 Remove pulled reports from the device
-Only after confirming the pull worked (`ls ./device-out/com.ax.research/reports`), delete the copies on the phone. Leave `metadata/` alone (the service's heartbeat file).
+Only after confirming the pull worked (`ls ./device-out/reports ./device-out/logs`), delete the copies on the phone. Leave `metadata/` alone (the service's heartbeat file).
 ```bash
 # reports only
 adb shell 'rm -f /sdcard/Android/data/com.ax.research/reports/report-*.html'
@@ -87,9 +94,9 @@ adb shell 'rm -f /sdcard/Android/data/com.ax.research/reports/report-*.html /sdc
 # check they are gone
 adb shell ls -l /sdcard/Android/data/com.ax.research/reports /sdcard/Android/data/com.ax.research/logs
 ```
-If the service is On, today's files are simply recreated on the next write (reports: after the next section is written, within ~30 s of typing; log: immediately). To avoid losing the current open sections, switch the service Off first (or wait ~30 s after typing). Deleting is permanent; the Mac copy in `./device-out` is then the only one.
+If the service is On, today's files are simply recreated on the next write (reports: after the next section is written, within ~30 s of typing; log: immediately). To avoid losing the current open sections, switch the service Off first (or wait ~30 s after typing). Deleting is permanent; the Mac copy in `./device-out` is then the only one (later pulls only add or overwrite, they never remove it).
 
-Section layout in the HTML (one block per field and keyboard): header row `app · field · keyboard · start · end · event count`, then **Typing text** (retained green, deleted red/struck) and **Final Text**. A section is written after `AX_SECTION_IDLE_MS` (default 30 s) without edits, or when you switch keyboard/field, or when the service stops — so wait ~30 s before looking.
+Section layout in the HTML (one block per field and keyboard; the header row is mid-grey and the two rows below it light grey so sections are easy to tell apart): header row `app · field · keyboard · start · end · event count`, then **Typing text** (retained green, deleted red/struck) and **Final Text**. A section is written after `AX_SECTION_IDLE_MS` (default 30 s) without edits, or when you switch keyboard/field, or when the service stops — so wait ~30 s before looking.
 
 ## 4. Test checklist
 
@@ -110,7 +117,8 @@ Test in Samsung Messages, WhatsApp and Messenger (with `READ_CONTACTS` granted).
 - [ ] The report's **field** cell has a second small line: `Name · number` (Messages, WhatsApp) or `Name` only (Messenger).
 - [ ] A chat with an **unsaved number**: shows the number (and no name). A **group chat**: shows the group title only.
 - [ ] Switch to a different chat and type: a new section with the other contact.
-- [ ] Debug log shows `peer title source pkg=… viewId=…` per app. If a chat app shows **no** peer or the wrong text, note its viewId (or `viewId=null`) and add a fragment of the right header id to `AX_PEER_VIEW_IDS` in the local env, rebuild, retest. This heuristic could not be verified without your phone, so expect to tune it per app.
+- [ ] Debug log shows `peer title source pkg=… viewId=…` per app (WhatsApp verified: `conversation_contact_name`; Messenger shows the name). If a chat app shows **no** peer or the wrong text, the line reads `viewId=NONE top=id|class|flags ; …` — the text-bearing views near the top of the screen (flags: `t` text, `d` description, `e` editable, `h` under a header, `x` empty bounds; never the text itself). Send that line, or add a fragment of the right id to `AX_PEER_VIEW_IDS` in the local env, rebuild, retest.
+- [ ] Samsung Messages: the header is read from the `composer_*` toolbar or the recipient field. Test both an existing conversation and a new message with a recipient chosen. This is the least certain app; expect to tune it from the `NONE top=…` line.
 - [ ] The debug log never contains the name or number (`grep` for a contact name in `logs/` returns nothing).
 
 ### 4.3 Google Sheets regression (FR-25)
@@ -120,7 +128,9 @@ In Google Sheets type several words in a cell, press Enter (cell commits), type 
 ### 4.4 Password and sensitive fields (mandatory, SM-2)
 Throw-away values only. Type `ZQ7secretMARK` in a native password field (e.g. Settings → Wi-Fi → add network) and a WebView/Chrome login password; type `4111 1111 1111 1111` and `123456` in numeric fields.
 ```bash
-adb pull /sdcard/Android/data/com.ax.research ./device-out
+mkdir -p ./device-out/reports ./device-out/logs
+adb pull /sdcard/Android/data/com.ax.research/reports/. ./device-out/reports/
+adb pull /sdcard/Android/data/com.ax.research/logs/.    ./device-out/logs/
 grep -rc -E "ZQ7secretMARK|4111 1111|123456" ./device-out | grep -v ":0"
 ```
 - [ ] No output (zero hits). Debug-log `STATS` shows `withheld.password` / `withheld.ambiguous` … counters. Record any WebView field that was *not* withheld as a metadata gap.
